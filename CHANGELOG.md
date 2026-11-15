@@ -82,7 +82,7 @@ interface, and the renderer is picked in the graphics options.
   dropped for ~50-100 ms: a line at every ring border that flickered and moved with you. The strips that
   enter the band are now uploaded at once. Tile seams are gone too (clamped terrain sampler and
   wrap-corrected gradients). Diagnostics: `[TERRAIN-HOLE]`, `TerrainCrackDebug`, `TerrainMeshDebugTint`.
-  See [TERRAIN-AND-FILTERING.md](TERRAIN-AND-FILTERING.md).
+  See [TERRAIN-AND-FILTERING.md](doc/rendering/TERRAIN-AND-FILTERING.md).
 * **View distance that matches what renders** — the world far plane (85 km) is now `FarPlaneKm`; the haze
   is solid before it, terrain rings are capped to it, and the Setup sliders reach it without `-G`. Turning
   your head no longer makes far ground pop in and out when the draw distance is stretched.
@@ -380,7 +380,7 @@ and the same OpenXR path gives VR.
 ## 10. Railways (`rail-tracks` branch, JSGME mod "Korea Rail War")
 
 No Falcon theater ever had rail: no rail cells, no rail objectives, no train class, and the engine's
-rail pathing was dead code. All of this is in [RAIL.md](RAIL.md).
+rail pathing was dead code. All of this is in [RAIL.md](doc/campaign/RAIL.md).
 
 * **The network from OpenStreetMap** (`osm_rail.py`, `add_rail_lines.py`) — fitted to the terrain, not
   to Falcon's lat/long (which is 45–195 km out in Korea): 21 routes, the Korean main lines plus China

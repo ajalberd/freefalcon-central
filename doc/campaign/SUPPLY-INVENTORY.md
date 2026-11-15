@@ -1642,3 +1642,115 @@ Air knobs as the `f2-is-*` runs; Egypt refineries held down from hour 0 where ma
 * At the mild setting nothing about the war moves beyond seed noise (about +-100 ground, +-50 objectives).
 * Even at the hard setting, with four fifths of Egypt's battalions crawling and strength cut, Egypt still ends with 4,449 ground and 1,290 objectives (from 1,115): it takes about 175 objectives. What moves is Israel's side: +30 % ground (810 -> 1053), +40 % objectives (224 -> 314), no Arab win in 6 seeds (3/6 without the tank). Six seeds; read as a direction.
 * Reading: speed is a weak lever. Travel time is not what limits a 2.2 : 1 force in ten days. Next candidates: defenders burning ammo while engaged, a depot-stock chain, and orders that need fuel (GTM capture assignment).
+
+
+## 40. Rolling Fire front position under player strike programs (tags h1-*, rail-tree exe23, shipped mod stack, 12 seeds, 14 days, 2026-11-11)
+
+`tools/campsim/frontpos.py save0 TAG...` rebuilds objective ownership over time from the jsonl and reports milestone cities, DPRK-origin cities held, and Blue's share of the DPRK's 1,138 starting objectives. Korea city milestones are a readout, not a target (the mechanism must be map-agnostic).
+Arms (strikes held down from hour 24): `h1-base` (none), `h1-good` (Red factories + ports), `h1-goodfuel` (+ Red refineries), `h1-hostile` (Red strikes Blue's factories + ports, `factory:2`, `port:2`).
+
+| Arm | Share of DPRK objectives held by Blue d5 / d7 / d10 / d14 | Seeds with Pyongyang d7 / d10 / d14 | End codes |
+|---|---|---|---|
+| base | 20 / 35 / 67 / 89 % | 6 / 10 / 12 | 12 x Blue win |
+| good | 21 / 37 / 71 / 88 % | 7 / 11 / 11 | 11 x Blue win, 1 timeout |
+| goodfuel | 16 / 33 / 63 / 85 % | 3 / 12 / 12 | 12 x Blue win |
+| **hostile** | **11 / 16 / 29 / 54 %** | **1 / 4 / 9** | 9 x Blue win, 3 timeouts |
+
+* Blue striking Red's factories, ports and refineries moves the front by nothing beyond seed noise. Red striking Blue's factories and ports cuts Blue's day-10 share from 67 to 29 %.
+* The asymmetry is the finding: the stack punishes the side whose supply chain it models (Blue's, long and moving) and gives the striker no reward, because Red's ground force is destroyed, not starved (section 29), and fuel and supply have no effect on a unit that sits still.
+* Correction: the section 28 reading that factory + port strikes moved Pyongyang-by-day-7 from 3/12 to 9/12 does not reproduce (here 6/12 baseline, 7/12 struck); it was seed noise on the older stack.
+
+
+## 41. Regional depot stocks on Rolling Fire (`stocks=1`, tags s1-*, s2-*, exe23, shipped mod stack, 12 seeds, 14 days, strikes held from hour 24, 2026-11-12)
+
+`stocks=1` (supply.cpp, existing code): depots and army bases hold a stock (class DataRate x `storecap`), refilled from the national pool at no more than `storefill` of capacity per call; a battalion draws from the nearest friendly store behind it, not from the pool.
+A bombed store keeps stock only up to capacity x status; a captured one loses all. Share = Blue's share of the DPRK's 1,138 starting objectives (`frontpos.py`).
+
+| Arm | Share d7 / d10 / d14 | Pyongyang d10 / d14 (of 12) | Timeouts |
+|---|---|---|---|
+| no stocks (h1-base) | 35 / 67 / 89 % | 10 / 12 | 0 |
+| stocks, capacity 100 % | 18 / 24 / 42 % | 4 / 7 | 5 |
+| stocks, capacity 50 % | 16 / 29 / 56 % | 3 / 11 | 1 |
+| stocks, capacity 25 % | 18 / 24 / 40 % | 3 / 7 | 5 |
+| cap 100, Blue strikes Red depots + army bases | 14 / 23 / 48 % | 2 / 9 | 3 |
+| cap 100, Blue strikes Red factories + ports | 16 / 25 / 46 % | 3 / 7 | 5 |
+| **cap 100, Blue strikes all four** | **24 / 45 / 70 %** | **9 / 11** | 1 |
+| cap 100, Red strikes Blue depots + army bases | 7 / 6 / 5 % | 0 / 0 | 12 |
+
+* Stocks alone make the war longer (day-10 share 67 -> 24-29 %), at any capacity: the effect is the draw rule (battalions served from a store behind them), not the size. Blue's front battalions run 81 % supply at h168 against 94 %, Red keeps 174 battalions against 110.
+* Each strike family alone does nothing (23 and 25 % against 24 %); together they add about 21 points at day 10 and 28 at day 14. A buffer that is bombed and a source that is cut, jointly, starve the units; either alone is absorbed.
+* Red hitting Blue's depots freezes Blue entirely (share 5-7 % all war, 12/12 timeouts); Blue hitting Red's depots does nothing alone. Blue is the mover and depends on stores behind a moving front; Red defends beside its stores. Too strong on the hostile side to ship as is.
+
+
+### 41a. Why Red looks insulated, and why Blue freezes (2026-11-12, `sp` rows, STORES counters and .out vehicle counts of the same runs)
+
+* **Red is not insulated in supply.** Blue striking Red's depots and army bases drains Red's stores from 1,783 of 2,642 to 183 of 2,833 and cuts Red's front-battalion supply 79 -> 57 % at h168, with battalions under 25 % going 9 -> 31 (s1-cap100 -> s2-good). What it does not do is change the front, because a 57 % Red still fights at about two thirds and Red's army is not what limits Blue's pace.
+* **What moves the front is Red's headcount.** Red ground vehicles at the end: 567 (stocks, no strikes), 510 (depots + army bases), 443 (factories + ports), **176 (all four)**; Red battalions at h240: 133 / 147 / - / 86. Weakened units die faster and the factories that replace them are cut: neither strike alone is enough.
+* **Why Blue freezes under the same strike.** `supply.cpp` (the `stockUnit` branch of the resupply loop) lets a stock-model battalion draw `min(need, store stock)` from its nearest store behind it and **never falls back to the national pool**: an empty or missing store means nothing arrives (counted as NO_SOURCE). A bombed store can also only take stock up to capacity x status. Blue's pool stays full (167-194 points, ratio 30 against 0 for Red) while 73-80 of its ~240 battalions sit under 25 % supply and its front supply falls to 35-41 %. Red's pool is empty from the start (4-9), so for Red the stores *are* the supply and bombing them costs it little extra.
+* **So the hostile-side severity is a rule of the model, not an economic fact:** stranded pool supply next to starved units. Candidates (all map-agnostic): let a battalion with no stock behind it draw from the pool at a worse delivery loss; let a bombed store repair over time; let the pool refill a store faster the emptier it is.
+
+
+## 42. Stores with the fuel artifact removed, and the pool fallback (tags p1-*, f1-*, sf-*; exe24/exe25; Rolling Fire, 12 seeds, 14 days; 2026-11-12/13)
+
+**Two new switches (rail tree, off by default, campsim knobs).** `storepool=PCT`: a stock-model battalion whose store cannot cover its allocation takes PCT percent of the shortfall from the national pool through the ordinary source path (supply.cpp, `stockUnit` branch). `storefuel=0`: depots and army bases hold supply only.
+
+**The stores' slowdown was an air-force effect.** `stocks=1` fills stores with supply *and fuel* from the national pools; squadrons launch from the same fuel pool. Blue flights/day (days 1-7) 1,123 (no stocks) -> 872 (stocks) -> 785 (storefill=100); sorties refused for fuel 198 -> 1,398 -> 1,556 a day; Red 1,405 -> 1,005. So sections 40-41 "stocks make the war longer" and the "all four strikes lift Blue 24 -> 45 %" result were mostly this: stores soaking up fuel and grounding aircraft. The pool-fallback arms (p1-*) overshoot for the same reason (a bombed store sent the unit to a pool that paid more than the throttled store did; Red hitting Blue's depots made Blue *faster*: 52-58 % at d10 against 21-29 %).
+
+**With supply-only stores (`storefuel=0`)**, Blue's share of the DPRK's objectives d7 / d10 / d14, Blue wins of 12, DPRK ground vehicles at the end:
+
+| Arm | d7 / d10 / d14 | Pyongyang d10 / d14 | Blue wins | DPRK vehicles left |
+|---|---|---|---|---|
+| no stocks (h1-base) | 35 / 67 / 89 % | 10 / 12 | 12 | 80 |
+| stores, supply only | 22 / 42 / 71 % | 7 / 12 | 12 | 220 |
+| + Blue strikes Red depots + army bases | 18 / 31 / 57 % | 6 / 11 | 11 | 341 |
+| + Blue strikes depots, army bases, factories, ports | 22 / 42 / 65 % | 8 / 11 | 11 | 248 |
+| + Red strikes Blue depots + army bases | 8 / 7 / 7 % | 0 / 0 | 0 | (Red 1,366) |
+
+* Without the fuel artifact, Blue's strikes on Red do nothing again (42 % with or without the combined program). The superadditive lift of section 41 does not survive.
+* Red striking Blue's depots still freezes Blue (7 % all war, 12/12 timeouts): the `stockUnit` draw never falls back to the pool, so the store chain is the whole supply of a moving army. Red, defending beside its stores with an empty pool, is not hurt the same way.
+* Open: re-run `storepool` on top of `storefuel=0`; and whether Blue's offensive tempo responds to Red's weakness at all (initiative bars, section 13 / CAMPAIGN-CHINA-EXPERIMENTS.md), since Red's supply fell 79 -> 57 % under depot strikes with no change in Blue's pace.
+
+
+## 43. Does Blue's tempo respond to Red's weakness? No (2026-11-13; `tools/campsim/tempo.py`, CAPORD lines; the h1-* and sf-* runs)
+
+**Seed noise first.** Standard error of the day-10 share over 12 seeds is 3-6 points per arm, so a gap under about 12 points between two arms is not resolved.
+Resolved gaps in sections 40-42: hostile strikes on Blue (every model), stocks with fuel against without, and the s2-goodall lift (which was the fuel artifact).
+Not resolved: h1-good vs h1-base, s1 capacities, s2-good / s2-facport vs base, sf-goodall vs sf-base. Borderline (about 2 sigma): sf-good 31 % against sf-base 42 %.
+
+**Blue's initiative is not the limit.** Blue (bar 40 in the mod) sits at initiative 44 / 48-58 / 68-77 (days 0-3 / 3-7 / 7-14) in every non-hostile arm and spends 69-88 % of
+GTM calls in OFFENSIVE posture, the rest consolidating between offensives; never defensive. The initiative ground term counts vehicles, not supply (`initsupply=1` would change
+that), but with Blue already on the offensive three quarters of the time it has little to add.
+
+**Capture throughput is set by Blue, not by Red.** At h168 (mean of 12 seeds):
+
+| Arm | Red front supply | Red bns < 50 % | Blue capture orders assigned | taken | taken % | Blue bns < 50 % |
+|---|---|---|---|---|---|---|
+| no stocks | ~78 % | 9 | 4,819 | 2,404 | 50 % | 3 |
+| stores, supply only | ~79 % | 18 | 3,844 | 1,771 | 46 % | 40 |
+| + Blue strikes Red depots | ~57 % | 43 | 3,554 | 1,680 | 47 % | 42 |
+| + all four strike types | | 52 | 3,682 | 1,758 | 48 % | 47 |
+| Red strikes Blue depots | | 5 | 1,265 | 649 | 51 % | 120 |
+
+* The share of Blue's capture orders that end with the objective taken is 46-51 % whatever Red's state; a starved Red front (43-52 battalions under half supply) does not make Blue's attacks succeed more often, and Blue is not given more of them.
+* How many capture orders Blue issues depends on its own healthy battalions: stores put about 40 Blue battalions under 50 % (excluded from capture orders) and cut orders 4,819 -> 3,844; Red's strike on Blue's depots puts 120 under and cuts them to 1,265.
+* Starved Red battalions survive longer, if anything (Red ground vehicles left: 220 with stores, 341 with its depots struck): a Red battalion under half supply gets no capture order and sits in reserve, out of contact.
+* This repeats CAMPAIGN-STRIKE-EXPERIMENTS.md (Oct 17): the strike starves the North but the AI does not use it; an idealised player's orders carried the front. The consequence switches tried then (`starvemorale`, `supplyfall`, `strikeshock`, `initsupply`) were worth +2 to +7 points of share.
+
+**So the gap is in the AI's offence, not in supply.** A weakened enemy can only speed Blue up if something reads it: capture targets chosen where the enemy is weak, capture success that depends on the defender, or starved defenders that give ground. None does today; the player commanding units is the one path that already does.
+
+
+## 44. A bigger Red army: DPRK battalions x1.5 (save0r, `make_team_size.py --team 6 --step 2`; exe25; 12 seeds, 14 days, strikes held from h24; 2026-11-14)
+
+Every second DPRK battalion cloned in place (427 -> 641 battalions, 7,054 -> 9,766 vehicles); save0's triggers apply. Share = Blue's share of the DPRK's starting objectives (mean +- standard error).
+
+| Arm | d7 | d10 | d14 | Wonsan / Pyongyang held d14 | Blue / Red wins (17 / 14) | DPRK vehicles left |
+|---|---|---|---|---|---|---|
+| normal size, no strikes (h1-base) | 35 | 67 | 89 | 12 / 12 | 12 / 0 | 80 |
+| x1.5, no strikes | 6 +- 2 | 15 +- 3 | 19 +- 4 | 7 / 2 | 2 / 7 | 2,166 |
+| **x1.5, Red factories + ports struck** | **16 +- 1** | **26 +- 2** | **43 +- 5** | **12 / 9** | **9 / 2** | 1,181 |
+| x1.5, supply-only stores | 6 +- 1 | 11 +- 2 | 16 +- 3 | 6 / 1 | 1 / 10 | 1,527 |
+| x1.5, stores + depots, army bases, factories, ports struck | 12 +- 1 | 11 +- 1 | 15 +- 3 | 8 / 1 | 1 / 5 | 2,598 |
+
+* With a bigger Red army the production strike is the lever we were after: +11 points at day 10 and +24 at day 14 (about 3 standard errors), the outcome flips from 7 Red wins to 9 Blue wins, and Red ends with half the vehicles. Red's economy can no longer feed its whole army, so cutting it starves units that are in the fight. At normal size the same strike did nothing (section 40).
+* x1.5 overshoots the default: the unaided war is a likely Red win. A smaller step (x1.2-1.25) should sit nearer neutral; not tested.
+* With supply-only stores the strike effect vanishes (15 % at day 14, Red keeps 2,598 vehicles); not explained yet. Stores are not part of the recommendation.

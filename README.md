@@ -27,8 +27,8 @@ SPIR-V and baked into the executable, as a **64-bit** binary.
 - **Sensor video**: TGP, Maverick and LANTIRN render a real 3D scene into the MFDs; **NVG** greens
   the whole world with tube gain, grain and vignette.
 
-See [RENDER-LIGHTING.md](RENDER-LIGHTING.md), [OBJECT-RENDERING.md](OBJECT-RENDERING.md),
-[WEATHER-FRONTS.md](WEATHER-FRONTS.md).
+See [RENDER-LIGHTING.md](doc/rendering/RENDER-LIGHTING.md), [OBJECT-RENDERING.md](doc/rendering/OBJECT-RENDERING.md),
+[WEATHER-FRONTS.md](doc/rendering/WEATHER-FRONTS.md).
 
 ### VR through OpenXR
 The goal the render work was for. Full **6DoF stereo** on D3D12 and Vulkan, **single-pass** (view
@@ -42,10 +42,10 @@ instancing / multiview), **quad views and foveated rendering** where the headset
 - **A clickable 3D cockpit** that is data-driven, with a working **ramp start** (an animated JFS with
   its own start and loop audio), **nosewheel steering**, differential brakes and indicator lamps that
   read their own systems. Engine, canopy and switch sounds per aircraft. See
-  [COCKPIT-OVERHAUL.md](COCKPIT-OVERHAUL.md).
+  [COCKPIT-OVERHAUL.md](doc/cockpit-ui/COCKPIT-OVERHAUL.md).
 - **A new controls system**: a DCS-style function x device table, XML bindings keyed to device
   GUIDs so they survive replugging, and **per-pilot profiles** — controls and a readable logbook.
-- Menus that fill any window size at any DPI ([UI-OVERHAUL.md](UI-OVERHAUL.md)).
+- Menus that fill any window size at any DPI ([UI-OVERHAUL.md](doc/cockpit-ui/UI-OVERHAUL.md)).
 
 ### A campaign that fights a war
 
@@ -74,7 +74,7 @@ The dynamic campaign looked alive but its ground war was stuck. Measured with a 
 Every fix is a config switch, so stock behaviour is one line away; the ground-AI fixes are on by default. Around them: package planning from a
 right-click, logistics overlays (power, supply, production, damage), a FLOT line, supply interdiction
 and damage-aware routing, naval stations and wrecks on the map, campaign music that follows the war.
-See [CAMPAIGN-SUPPLY-ENGINE.md](CAMPAIGN-SUPPLY-ENGINE.md).
+See [CAMPAIGN-SUPPLY-ENGINE.md](doc/campaign/CAMPAIGN-SUPPLY-ENGINE.md).
 
 ### campsim and the Campaign Lab
 `campsim` runs the **real campaign AI headless** — days of war in seconds, many seeds in parallel —
@@ -103,14 +103,14 @@ drawn on the campaign map and in 3D.
 - **71 rail-bridge objectives** on the long river crossings: drop one and the line is cut, trains
   stop short and troops get off and march. Repair reopens it.
 
-See [RAIL.md](RAIL.md).
+See [RAIL.md](doc/campaign/RAIL.md).
 
 ### The campaign editor
 `tools/campaign-editor` is an **external, browser-based editor** for theaters and campaigns (a
 dependency-free Python server): units, objectives, squadrons, victory conditions, weather, the class
 tables, cloning a theater into an era variant — every file format transcribed from the engine and
 checked byte-for-byte against the shipped data. On `rail-tracks` it also builds the OSM railways,
-flattens uneven airstrips in the terrain and moves objectives. See [CAMPAIGN-EDITOR.md](CAMPAIGN-EDITOR.md).
+flattens uneven airstrips in the terrain and moves objectives. See [CAMPAIGN-EDITOR.md](doc/campaign/CAMPAIGN-EDITOR.md).
 
 ### Also
 - **Native Linux build** — CMake + clang, an SDL3 and OpenAL platform layer, Vulkan and OpenXR; no Wine.
