@@ -575,6 +575,42 @@ static void GtmLog(int hour)
         }
     }
 
+    // Fuel tanks (fueltank=1): points burned, moves refused for want of fuel, mean tank, empty tanks and the share slowed by fuelslow, per 6 h
+    {
+        extern int g_nFuelTank, g_nFuelSlowAt;
+        extern int gFuelDiag[8][2];
+        extern float gFuelDef[];
+        static int prevFuel[8][2];
+
+        if (g_nFuelTank)
+        {
+            for (int t = 1; t < 8; t++)
+            {
+                int d0 = gFuelDiag[t][0] - prevFuel[t][0], d1 = gFuelDiag[t][1] - prevFuel[t][1], n = 0, empty = 0, slow = 0;
+                double sum = 0;
+                prevFuel[t][0] = gFuelDiag[t][0], prevFuel[t][1] = gFuelDiag[t][1];
+                VuListIterator fit(AllUnitList);
+
+                for (Unit u = GetFirstUnit(&fit); u; u = GetNextUnit(&fit))
+                {
+                    if (!u->IsBattalion() || u->IsDead() || u->IsTrain() || u->GetTeam() != t)
+                        continue;
+
+                    const int id = u->GetCampID();
+
+                    if (id < 0 || id >= MAX_CAMP_ENTITIES || (u->GetMovementType() != Wheeled && u->GetMovementType() != Tracked))
+                        continue;
+
+                    n++, sum += 100.0 - gFuelDef[id], empty += gFuelDef[id] >= 100.0F, slow += g_nFuelSlowAt > 0 && 100.0F - gFuelDef[id] < (float)g_nFuelSlowAt;
+                }
+
+                if (n)
+                    printf("FUELTANK h=%d team %d: burned %d points, %d moves refused (last 6 h); %d wheeled/tracked battalions, mean tank %.0f%%, %d empty, %d slowed\n",
+                           hour, t, d0, d1, n, sum / n, empty, slow);
+            }
+        }
+    }
+
     // Aircraft fuel (always): what squadrons take at launch, get back, get from the pool, and what is left in the stock, per 6 h
     {
         extern int gAirFuel[8][6];
@@ -2997,9 +3033,9 @@ static void ReplSplitLog(int hour)
             StoreStats(t, &sn, &ss, &sc, &sf, &sl);
 
             if (sn)
-                printf("STORES h%d team %d %-6s stores %d, stock supply %d of %d fuel %d, under 25%% %d | drawn supply %d fuel %d, asked but not in stock %d, no store behind the unit %d | refilled supply %d fuel %d, stock lost %d\n",
+                printf("STORES h%d team %d %-6s stores %d, stock supply %d of %d fuel %d, under 25%% %d | drawn supply %d fuel %d, asked but not in stock %d, no store behind the unit %d | refilled supply %d fuel %d, stock lost %d, pool fallback %d\n",
                        hour, t, TeamInfo[t] ? TeamInfo[t]->name : "?", sn, ss, sc, sf, sl, gStoreDiag[t][0], gStoreDiag[t][1], gStoreDiag[t][2],
-                       gStoreDiag[t][3], gStoreDiag[t][4], gStoreDiag[t][6], gStoreDiag[t][5]);
+                       gStoreDiag[t][3], gStoreDiag[t][4], gStoreDiag[t][6], gStoreDiag[t][5], gStoreDiag[t][7]);
         }
 
         if (!air[t] && !gnd[t])
@@ -3362,6 +3398,52 @@ static void ApplyKnobs(int argc, char **argv)
             extern int g_nOffFuelCheat;
             g_nOffFuelCheat = atoi(val);
             printf("KNOB offfuel: an offensive sets the fuel pools (%d)\n", g_nOffFuelCheat);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "storepool"))
+        {
+            extern int g_nStorePool;
+            g_nStorePool = atoi(val);
+            printf("KNOB g_nStorePool = %d (percent of a store shortfall a battalion gets from the pool)\n", g_nStorePool);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "storefuel"))
+        {
+            extern bool g_bStoreFuel;
+            g_bStoreFuel = atoi(val) != 0;
+            printf("KNOB g_bStoreFuel = %d (0: depots and army bases hold supply only, no fuel)\n", (int)g_bStoreFuel);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "fueltank") or !strcmp(key, "movefuel") or !strcmp(key, "fuelslow") or !strcmp(key, "fuelfight"))
+        {
+            // fueltank=1 gives wheeled and tracked battalions a tank; movefuel=N burns N points of it per move event;
+            // fuelslow=AT:MIN slows a unit under AT percent tank down to MIN percent speed at empty (no hard stop); fuelfight=PCT scales
+            // the same shortfall into combat strength (PCT = strength lost at an empty tank)
+            extern int g_nFuelTank, g_nMoveFuel, g_nFuelSlowAt, g_nFuelMinSpeed, g_nFuelFight;
+
+            if (!strcmp(key, "fueltank"))
+                g_nFuelTank = atoi(val);
+            else if (!strcmp(key, "movefuel"))
+                g_nMoveFuel = atoi(val), g_nFuelTank = g_nMoveFuel > 0 ? 1 : g_nFuelTank;
+            else if (!strcmp(key, "fuelslow"))
+            {
+                g_nFuelSlowAt = atoi(val);
+                const char *c = strchr(val, ':');
+
+                if (c)
+                    g_nFuelMinSpeed = atoi(c + 1);
+            }
+            else
+                g_nFuelFight = atoi(val);
+
+            printf("KNOB fuel tank = %d, move fuel = %d per move event; slow under %d%% tank to %d%% speed (0 = hard stop at empty); empty-tank strength loss %d%%\n",
+                   g_nFuelTank, g_nMoveFuel, g_nFuelSlowAt, g_nFuelMinSpeed, g_nFuelFight);
             *eq = '=';
             continue;
         }

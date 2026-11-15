@@ -1,0 +1,405 @@
+{
+ "label": "9850x3d",
+ "date": "2026-11-14 11:17",
+ "system": {
+  "cpu": "AMD Ryzen 7 9850X3D 8-Core Processor",
+  "cores": "8",
+  "threads": "16",
+  "ram_gb": "",
+  "ram_mhz": "6000",
+  "os": "Windows-10-10.0.26100-SP0",
+  "power_plan": "High performance (8c5e7fda...)",
+  "python": "3.11.9"
+ },
+ "knobs": [
+  "usecfg=1",
+  "noend=1",
+  "replfix=1",
+  "airliftneed=1",
+  "airliftrunway=1",
+  "det=1"
+ ],
+ "inputs": {
+  "C:/Users/Andrew/Downloads/ff-bench/exe\\campsim.exe": "339ee81319fc7ae0",
+  "FFViper.cfg": "f288813cafe8c85e",
+  "campaign\\save\\save0.cam": "56e4462f717369a7",
+  "config\\mods\\Korea China War.cfg": "7b0ba55fa875b1d6",
+  "config\\mods\\Korea Rail War.cfg": "f4d861db0cd88ca7"
+ },
+ "phases": {
+  "single": {
+   "seeds": 3,
+   "jobs": 1,
+   "days": 14,
+   "total_s": 2736,
+   "complete": 3,
+   "seed_wall_mean_s": 912,
+   "per_seed": {
+    "1": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 568,
+     "objectives": [
+      2477,
+      223
+     ],
+     "vehicles": [
+      3079,
+      100
+     ]
+    },
+    "2": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1321,
+     "objectives": [
+      1926,
+      774
+     ],
+     "vehicles": [
+      2804,
+      183
+     ]
+    },
+    "3": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 847,
+     "objectives": [
+      2599,
+      101
+     ],
+     "vehicles": [
+      3678,
+      41
+     ]
+    }
+   },
+   "rebuilt_from_run_files": true
+  },
+  "multi": {
+   "seeds": 24,
+   "jobs": 16,
+   "days": 14,
+   "total_s": 2468,
+   "complete": 24,
+   "seed_wall_mean_s": 1349.1,
+   "per_seed": {
+    "1": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1017,
+     "objectives": [
+      2477,
+      223
+     ],
+     "vehicles": [
+      3079,
+      100
+     ]
+    },
+    "2": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 2276,
+     "objectives": [
+      1926,
+      774
+     ],
+     "vehicles": [
+      2804,
+      183
+     ]
+    },
+    "3": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1585,
+     "objectives": [
+      2599,
+      101
+     ],
+     "vehicles": [
+      3678,
+      41
+     ]
+    },
+    "4": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1458,
+     "objectives": [
+      2325,
+      375
+     ],
+     "vehicles": [
+      3432,
+      98
+     ]
+    },
+    "5": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 956,
+     "objectives": [
+      2618,
+      82
+     ],
+     "vehicles": [
+      3318,
+      54
+     ]
+    },
+    "6": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1495,
+     "objectives": [
+      2419,
+      281
+     ],
+     "vehicles": [
+      2995,
+      180
+     ]
+    },
+    "7": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1637,
+     "objectives": [
+      2246,
+      454
+     ],
+     "vehicles": [
+      2967,
+      98
+     ]
+    },
+    "8": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1052,
+     "objectives": [
+      2113,
+      587
+     ],
+     "vehicles": [
+      2990,
+      159
+     ]
+    },
+    "9": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1326,
+     "objectives": [
+      2295,
+      405
+     ],
+     "vehicles": [
+      3066,
+      159
+     ]
+    },
+    "10": {
+     "days": 14.0,
+     "end": "endgame=0",
+     "wall_s": 1819,
+     "objectives": [
+      1582,
+      1118
+     ],
+     "vehicles": [
+      2372,
+      737
+     ]
+    },
+    "11": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1572,
+     "objectives": [
+      2097,
+      603
+     ],
+     "vehicles": [
+      2955,
+      91
+     ]
+    },
+    "12": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1718,
+     "objectives": [
+      2239,
+      461
+     ],
+     "vehicles": [
+      3307,
+      173
+     ]
+    },
+    "13": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1355,
+     "objectives": [
+      2553,
+      147
+     ],
+     "vehicles": [
+      3208,
+      90
+     ]
+    },
+    "14": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1203,
+     "objectives": [
+      2183,
+      517
+     ],
+     "vehicles": [
+      3303,
+      115
+     ]
+    },
+    "15": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1254,
+     "objectives": [
+      2651,
+      49
+     ],
+     "vehicles": [
+      3194,
+      41
+     ]
+    },
+    "16": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1762,
+     "objectives": [
+      2343,
+      357
+     ],
+     "vehicles": [
+      3116,
+      275
+     ]
+    },
+    "17": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1258,
+     "objectives": [
+      2327,
+      373
+     ],
+     "vehicles": [
+      3108,
+      141
+     ]
+    },
+    "18": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1306,
+     "objectives": [
+      2483,
+      217
+     ],
+     "vehicles": [
+      3188,
+      133
+     ]
+    },
+    "19": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1304,
+     "objectives": [
+      1991,
+      709
+     ],
+     "vehicles": [
+      2540,
+      200
+     ]
+    },
+    "20": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 911,
+     "objectives": [
+      2380,
+      320
+     ],
+     "vehicles": [
+      2946,
+      132
+     ]
+    },
+    "21": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1172,
+     "objectives": [
+      2444,
+      256
+     ],
+     "vehicles": [
+      3387,
+      118
+     ]
+    },
+    "22": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1142,
+     "objectives": [
+      2129,
+      571
+     ],
+     "vehicles": [
+      2909,
+      227
+     ]
+    },
+    "23": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 1036,
+     "objectives": [
+      2291,
+      409
+     ],
+     "vehicles": [
+      2908,
+      212
+     ]
+    },
+    "24": {
+     "days": 14.0,
+     "end": "endgame=17",
+     "wall_s": 765,
+     "objectives": [
+      2647,
+      53
+     ],
+     "vehicles": [
+      3739,
+      149
+     ]
+    }
+   },
+   "rebuilt_from_run_files": true
+  }
+ },
+ "note": "Rebuilt 2026-11-14 from the run .log/.jsonl files after a stray rerun overwrote this file; walls from file creation/modify times. The user's own --compare before the overwrite: single 2737 s (mean 912.7), multi 2469 s (mean 1349.6)."
+}

@@ -80,6 +80,14 @@ std::map<int, int> gSupplyNoSource[NUM_TEAMS];
 // it held. Squadrons keep using the pool. The stock is not saved: stores start full on load.
 extern bool g_bSupplyStocks, g_bStoresProduce;
 extern int g_nStoreCapPct, g_nStoreFillPct;
+// campsim storepool=PCT (0 = stock): a stock-model battalion whose store cannot cover what it is owed (empty, bombed, or none behind it) is
+// given up to PCT percent of the shortfall from the national pool through the ordinary supply-source path (road losses included), so a
+// full pool is never stranded next to starved units. Stock: nothing arrives.
+int g_nStorePool = 0;
+// campsim storefuel=0 (1 = stock): stores hold supply only. With fuel in the stores they draw fuel from the national pool that squadrons
+// launch from, so every store that fills up takes fuel from the air force (Rolling Fire: Blue flights 1,123 -> 872 a day, refused for fuel
+// 198 -> 1,398), and ground units use fuel only as half a supply point anyway.
+bool g_bStoreFuel = true;
 static float gStoreSup[MAX_CAMP_ENTITIES], gStoreFuel[MAX_CAMP_ENTITIES];
 static uchar gStoreOwner[MAX_CAMP_ENTITIES], gStoreInit[MAX_CAMP_ENTITIES];
 // campsim diagnostic, per team: [0] supply drawn, [1] fuel drawn, [2] supply asked for but not in stock, [3] resupplies with no store
@@ -165,7 +173,7 @@ static void FillStores(int who)
         float room = (float)cap * (float)o->GetObjectiveStatus() / 100.0F, fill = (float)cap * g_nStoreFillPct / 100.0F;
         st[n] = o;
         wantS[n] = max(0.0F, min(room - gStoreSup[id], fill));
-        wantF[n] = max(0.0F, min(room - gStoreFuel[id], fill));
+        wantF[n] = g_bStoreFuel ? max(0.0F, min(room - gStoreFuel[id], fill)) : 0.0F;
         totS += wantS[n];
         totF += wantF[n];
         n++;
@@ -2082,6 +2090,7 @@ int SupplyUnits(Team who, CampaignTime deltaTime)
 
                     if (stockUnit)
                     {
+                        int fromS = 0, fromF = 0; // what the store gave; the shortfall may come from the pool (g_nStorePool)
                         Objective st = o ? FindNearestSupplyStore(o) : NULL;
                         SxPocket(unit, st != NULL or (o and FindNearestSupplySource(o) != NULL));
 
@@ -2121,7 +2130,9 @@ int SupplyUnits(Team who, CampaignTime deltaTime)
                         {
                             StoreSync(st);
                             const int sid = st->GetCampID();
-                            int ds = min(supply, (int)gStoreSup[sid]), df = min(fuel, (int)gStoreFuel[sid]);
+                            int ds = min(supply, (int)gStoreSup[sid]), df = g_bStoreFuel ? min(fuel, (int)gStoreFuel[sid]) : 0;
+                            fromS = ds;
+                            fromF = df;
                             gStoreDiag[who][2] += supply - ds;
                             gStoreSup[sid] -= (float)ds;
                             gStoreFuel[sid] -= (float)df;
@@ -2140,6 +2151,33 @@ int SupplyUnits(Team who, CampaignTime deltaTime)
                                     gSupplyDiag[who][SUPDIAG_GOT_SUPPLY] += gots;
                                     gSupplyDiag[who][SUPDIAG_GOT_FUEL] += gotf;
                                     gSupplySplit[who][0] += gots;
+                                }
+                                else
+                                    gSupplyDiag[who][SUPDIAG_LOST_ALL]++;
+                            }
+                        }
+
+                        if (g_nStorePool > 0 and o)
+                        {
+                            int ps = (supply - fromS) * g_nStorePool / 100, pf = (fuel - fromF) * g_nStorePool / 100;
+                            ps = min(ps, (int)TeamInfo[who]->GetSupplyAvail());
+                            pf = min(pf, (int)TeamInfo[who]->GetFuelAvail());
+                            Objective src = (ps > 0 or pf > 0) ? FindNearestSupplySource(o) : NULL;
+
+                            if (src)
+                            {
+                                TeamInfo[who]->SetSupplyAvail(TeamInfo[who]->GetSupplyAvail() - ps);
+                                TeamInfo[who]->SetFuelAvail(TeamInfo[who]->GetFuelAvail() - pf);
+                                int gs = ps, gf = pf;
+
+                                if (SendSupply(src, o, &gs, &gf))
+                                {
+                                    SupplyUnit(unit, ps, gs, pf, gf);
+                                    gStoreDiag[who][7] += gs;
+                                    gSupplyDiag[who][SUPDIAG_SENT_SUPPLY] += ps;
+                                    gSupplyDiag[who][SUPDIAG_GOT_SUPPLY] += gs;
+                                    gSupplyDiag[who][SUPDIAG_SENT_FUEL] += pf;
+                                    gSupplyDiag[who][SUPDIAG_GOT_FUEL] += gf;
                                 }
                                 else
                                     gSupplyDiag[who][SUPDIAG_LOST_ALL]++;

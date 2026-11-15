@@ -29,6 +29,34 @@ int gMovePartial[8] = {0};
 int gSupplyUse[8][4] = {{0}};
 extern float gSupplyUseGround[]; // supply.cpp, g_bSupplySplitShares
 
+// campsim research (fueltank=1, movefuel=N; off = stock): a wheeled or tracked battalion gets a fuel tank beside its supply. Every move
+// burn event (21 steps, the one that costs supply) also empties the tank by N points; an empty tank stops the unit; the fuel pool refills
+// the tank (not half a point of supply, as stock). gFuelDef is the percent of the tank used; diag per team: [0] points burned,
+// [1] moves refused for want of fuel.
+int g_nFuelTank = 0, g_nMoveFuel = 0;
+// fuelslow=AT:MIN (0 = off, the hard stop above): a tank under AT percent slows the battalion linearly, to MIN percent of its speed at empty,
+// and an empty tank no longer refuses the move. fuelfight=PCT: the combat strength (AdjustForSupply) of an empty-tank unit falls to
+// (100-PCT) percent, linearly with the tank under AT (0 = off).
+int g_nFuelSlowAt = 0, g_nFuelMinSpeed = 20, g_nFuelFight = 0;
+float gFuelDef[MAX_CAMP_ENTITIES];
+
+// The factor (0..1) a tank at this deficit puts on speed, and (1 - factor) is the shortfall that fuelfight scales into strength.
+static float FuelTankFactor(int id)
+{
+    if (g_nFuelSlowAt <= 0 or id < 0 or id >= MAX_CAMP_ENTITIES)
+        return 1.0F;
+
+    const float tank = 100.0F - gFuelDef[id];
+
+    if (tank >= (float)g_nFuelSlowAt)
+        return 1.0F;
+
+    const float lo = (float)g_nFuelMinSpeed / 100.0F;
+    return lo + (1.0F - lo) * (tank / (float)g_nFuelSlowAt);
+}
+int gFuelDiag[8][2] = {{0}};
+float gFuelBurnTot[MAX_CAMP_ENTITIES]; // fuel points each battalion has burned in all (campsim reads the 24 h difference)
+
 // Does this partial grid path end at least 2 km nearer (nx, ny) than (x, y)? Off -> always no.
 static int PartialPathGetsCloser(BasePathClass *p, GridIndex x, GridIndex y, GridIndex nx, GridIndex ny)
 {
@@ -658,6 +686,13 @@ static Objective SelfTaskObjective(Team team, GridIndex x, GridIndex y, MoveType
     return bestEnemy ? bestEnemy : bestOwn;
 }
 
+
+static bool FuelTankUnit(BattalionClass *b)
+{
+    const int id = b->GetCampID();
+    return g_nFuelTank and id >= 0 and id < MAX_CAMP_ENTITIES and not b->IsTrain() and
+           (b->GetMovementType() == Wheeled or b->GetMovementType() == Tracked);
+}
 
 int BattalionClass::MoveUnit(CampaignTime time)
 {
@@ -1316,6 +1351,12 @@ int BattalionClass::MoveUnit(CampaignTime time)
         return 0;
     }
 
+    if (g_nMoveFuel > 0 and g_nFuelSlowAt <= 0 and FuelTankUnit(this) and gFuelDef[GetCampID()] >= 100.0F)
+    {
+        gFuelDiag[GetTeam() % 8][1]++;
+        return 0;
+    }
+
     while (moving)
     {
 #ifdef DEBUG
@@ -1403,6 +1444,7 @@ int BattalionClass::MoveUnit(CampaignTime time)
             GetLocation(&x, &y);
 
             // Store move in path history, in opposite order
+            const bool wantFuelBurn = g_nMoveFuel > 0 and GetUnitMoved() > 20 and FuelTankUnit(this) and (not g_bNeutralNoUse or TeamAtWarWithAnyone(GetTeam()));
             if (GetUnitMoved() > 20 and supply > 2 and (not g_bNeutralNoUse or TeamAtWarWithAnyone(GetTeam())))
             {
                 // RV - Biker - Reduce supply at higher rate
@@ -1413,6 +1455,15 @@ int BattalionClass::MoveUnit(CampaignTime time)
                 gSupplyUse[GetTeam() % 8][0] += use;
                 gSupplyUseGround[GetTeam() % NUM_TEAMS] += (float)use * GetTotalVehicles() / 100.0F;
                 // fatigue++;
+                SetUnitMoved(0);
+            }
+
+            if (wantFuelBurn)
+            {
+                float &d = gFuelDef[GetCampID()];
+                d = (d + (float)g_nMoveFuel > 100.0F) ? 100.0F : d + (float)g_nMoveFuel;
+                gFuelDiag[GetTeam() % 8][0] += g_nMoveFuel;
+                gFuelBurnTot[GetCampID()] += (float)g_nMoveFuel;
                 SetUnitMoved(0);
             }
 
@@ -1940,6 +1991,14 @@ float BattalionClass::GetSpeedModifier() const
         break;
     }
 
+    if (g_nFuelSlowAt > 0 and g_nFuelTank)
+    {
+        BattalionClass *self = const_cast<BattalionClass *>(this);
+
+        if (FuelTankUnit(self))
+            d *= FuelTankFactor(self->GetCampID());
+    }
+
     return d;
 }
 
@@ -2055,6 +2114,12 @@ int BattalionClass::GetUnitFuelNeed(int have)
             vehicles += this->GetNumVehicles(v);
     }
 
+    if (FuelTankUnit(this)) // fueltank: the need is the empty part of the tank, not the supply shortfall
+    {
+        const int def = (int)gFuelDef[GetCampID()];
+        return have ? (vehicles * (100 - def)) / 100 : (vehicles * def) / 100;
+    }
+
     if (have)
         return (vehicles * GetUnitSupply()) / 100;
     else
@@ -2073,7 +2138,25 @@ void BattalionClass::SupplyUnit(int supply, int fuel)
 {
     int got;
 
-    if (GetMovementType() == Wheeled or GetMovementType() == Tracked)
+    if (g_nFuelTank and FuelTankUnit(this))
+    {
+        // fueltank: fuel goes into the tank, in percent of the unit's fuel-burning vehicles; supply is supply only
+        int vehicles = 0;
+
+        for (int v = 0; v < VEHICLE_GROUPS_PER_UNIT; v++)
+            if (class_data->VehicleClass[v][2] == TYPE_WHEELED or class_data->VehicleClass[v][2] == TYPE_TRACKED)
+                vehicles += GetNumVehicles(v);
+
+        if (vehicles > 0 and fuel > 0)
+        {
+            float &d = gFuelDef[GetCampID()];
+            d -= (float)(fuel * 100) / (float)vehicles;
+
+            if (d < 0.0F)
+                d = 0.0F;
+        }
+    }
+    else if (GetMovementType() == Wheeled or GetMovementType() == Tracked)
         supply = supply + fuel / 2;
 
     got = (supply * 100) / GetTotalVehicles();
@@ -3246,7 +3329,12 @@ int BattalionClass::CheckTactic(int tid)
 
 float BattalionClass::AdjustForSupply(void)
 {
-    return (supply / 100.0F) * ((100 - fatigue) / 100.0F) * (morale / 100.0F) *
+    float fuel = 1.0F;
+
+    if (g_nFuelFight > 0 and g_nFuelSlowAt > 0 and FuelTankUnit(this))
+        fuel = 1.0F - ((float)g_nFuelFight / 100.0F) * (1.0F - (FuelTankFactor(GetCampID()) - (float)g_nFuelMinSpeed / 100.0F) / (1.0F - (float)g_nFuelMinSpeed / 100.0F));
+
+    return (supply / 100.0F) * ((100 - fatigue) / 100.0F) * (morale / 100.0F) * fuel *
            GroundExperienceAdjustment(GetOwner());
 }
 
