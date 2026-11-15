@@ -1775,3 +1775,20 @@ Infinite supply = `useteam=6:0 startsup=6:100` (North battalions use none, start
 * By h96 Red's air force kills 552 Blue vehicles and Blue loses 655 more to ground fire (Red ground units that survive longer); Red loses about 10 %
   fewer vehicles to Blue aircraft (4,399 against 4,923).
 * So the slowdown is the air-ground combination, not supply: the player's leverage is more likely in the air war (Red's aircraft, airbases) than in production.
+
+
+## 46. Red air is what slows Blue, through the air battle; striking Red's airbases is the lever (2026-11-15; LTCG 4a1fd691; det=1; 6 seeds; runs stop at Blue's win)
+
+`noa2g=4,5,6` (new switch): Russia, China and the North request no air-to-ground or anti-surface missions; their fighters still fly CAP, sweeps, intercepts, escorts.
+
+| Arm | Hours to Blue's win (median, range) | h96: Red vehicles killed by Blue air | Blue vehicles killed by Red air | Blue strike requests "too dangerous" / built |
+|---|---|---|---|---|
+| Red ground only (no Red aircraft) | 106 (103-149) | 4,923 | 0 | 116 / 285 |
+| full war, Red air-to-air only | 194 (180-227) | 3,120 | 0 | 10,402 / 196 |
+| full war as shipped | 183 (146-212) | 4,399 | 552 | 16,790 / 330 |
+| **full war, all 28 Red airbases held down from h12** | **123 (114-162)** | 4,464 | 153 | 6,224 / 387 |
+
+* Red's air force slows Blue by contesting the sky, not by attacking Blue's ground: fighters that never attack the ground slow Blue as much as the whole air force.
+  They shoot down few Blue aircraft (73 by h96); Blue's ATM refuses strikes where it sees an enemy air threat, so Blue's air (most of the killing) is held back.
+* Destroying Red's airbases from hour 12 takes the war from 183 to 123 hours, two thirds of the way to the no-Red-air case, and cuts Blue's refused strikes by 63 %.
+  This is the first player-scale lever that clearly moves the war in the shipped game. Held down, every airbase, from h12: an upper bound for a real player.
