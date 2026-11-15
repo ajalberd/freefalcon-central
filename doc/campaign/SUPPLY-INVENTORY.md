@@ -1792,3 +1792,22 @@ Infinite supply = `useteam=6:0 startsup=6:100` (North battalions use none, start
   They shoot down few Blue aircraft (73 by h96); Blue's ATM refuses strikes where it sees an enemy air threat, so Blue's air (most of the killing) is held back.
 * Destroying Red's airbases from hour 12 takes the war from 183 to 123 hours, two thirds of the way to the no-Red-air case, and cuts Blue's refused strikes by 63 %.
   This is the first player-scale lever that clearly moves the war in the shipped game. Held down, every airbase, from h12: an upper bound for a real player.
+
+
+## 47. Player-sized air campaigns, and a correction to section 46 (2026-11-15; same build; 6 seeds; runs stop at Blue's win)
+
+| Arm | Hours to Blue's win (median, range) | Blue CAS/BAI packages built by h96 | Red vehicles killed by Blue air, h96 |
+|---|---|---|---|
+| full war | 183 (146-212) | 320 | 4,399 |
+| 5 nearest Red airbases struck once from h12 | 198 (117-276) | | 4,023 |
+| 5 nearest kept destroyed | 177 (137-213) | | 3,974 |
+| 10 nearest kept destroyed | 164 (139-182) | | 4,354 |
+| all 28 kept destroyed | 123 (114-162) | 356 | 4,464 |
+| a quarter of Red's 33 fighter / fighter-bomber squadrons removed at start (`save0f25`) | 176 (158-336) | | 4,147 |
+| half removed (`save0f50`) | 166 (145-247) | | 4,708 |
+| all removed (`save0f100`) | 160 (118-198) | 354 | 5,306 |
+| Red air-to-air only (`noa2g`) | 194 (180-227) | 216 | 3,120 |
+| no Red aircraft | 106 (103-149) | 400 | 4,923 |
+
+* Player-sized airbase strikes do not move the war within 6-seed noise; only (nearly) all airbases does. Removing every fighter is worth ~23 h; the rest of the air effect comes from Red's other squadrons.
+* **Correction to section 46:** "too dangerous" is the ground-SAM threat at the target (`ScoreThreatFast` in `BuildPackage`), and ~95 % of those refusals are OCA strikes on Red airbases and airstrips, which Blue only requests because Red has aircraft. They are not refused attacks on Red's army and do not explain the slowdown. What does track the war is how many CAS/BAI packages Blue builds (216-400 by h96); why Red air lowers that (escorts, aircraft tied up in counter-air and OCA, "no flight") is not measured yet.
