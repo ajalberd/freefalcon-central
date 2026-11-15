@@ -110,8 +110,35 @@ MissionRequestClass::~MissionRequestClass(void)
     // Nothing to do here.
 }
 
+// campsim experiment (noa2g=TEAM[,TEAM...], off = stock): those teams never request an air-to-ground or anti-surface mission (strike,
+// interdiction, CAS, BAI, SEAD, OCA, bombing, anti-ship, ASW, FAC); their aircraft fly air-to-air and support missions only. Isolates
+// what an air force does to the war through the air battle from what it does by attacking the ground.
+int g_nNoA2GTeams = 0; // bit per team
+
+static bool AirToGroundMission(int m)
+{
+    switch (m)
+    {
+    case AMIS_SEADSTRIKE: case AMIS_SEADESCORT: case AMIS_OCASTRIKE: case AMIS_INTSTRIKE: case AMIS_STRIKE: case AMIS_DEEPSTRIKE:
+    case AMIS_STSTRIKE: case AMIS_STRATBOMB: case AMIS_FAC: case AMIS_ONCALLCAS: case AMIS_PRPLANCAS: case AMIS_CAS: case AMIS_SAD:
+    case AMIS_INT: case AMIS_BAI: case AMIS_ASW: case AMIS_ASHIP:
+        return true;
+
+    default:
+        return false;
+    }
+}
+
+int gNoA2GBlocked = 0;
+
 int MissionRequestClass::RequestMission(void)
 {
+    if (g_nNoA2GTeams and who > 0 and who < NUM_TEAMS and (g_nNoA2GTeams bitand (1 << who)) and AirToGroundMission(mission))
+    {
+        gNoA2GBlocked++;
+        return -1;
+    }
+
     if (not mission or priority < 0 or (vs and not GetRoE(who, vs, roe_check)))
         return -1;
 

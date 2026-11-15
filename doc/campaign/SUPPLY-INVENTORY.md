@@ -1754,3 +1754,24 @@ Every second DPRK battalion cloned in place (427 -> 641 battalions, 7,054 -> 9,7
 * With a bigger Red army the production strike is the lever we were after: +11 points at day 10 and +24 at day 14 (about 3 standard errors), the outcome flips from 7 Red wins to 9 Blue wins, and Red ends with half the vehicles. Red's economy can no longer feed its whole army, so cutting it starves units that are in the fight. At normal size the same strike did nothing (section 40).
 * x1.5 overshoots the default: the unaided war is a likely Red win. A smaller step (x1.2-1.25) should sit nearer neutral; not tested.
 * With supply-only stores the strike effect vanishes (15 % at day 14, Red keeps 2,598 vehicles); not explained yet. Stores are not part of the recommendation.
+
+
+## 45. What slows Blue down: Red forces removed by kind (2026-11-15; `make_team_strip.py`; LTCG build 0159661f; det=1; runs stop at Blue's win)
+
+Saves beside save0: `save0z` (no units of teams 4, 5, 6), `save0za` (Red squadrons only), `save0zg` (Red battalions only). Objectives keep their owners.
+Infinite supply = `useteam=6:0 startsup=6:100` (North battalions use none, start full; China's are normal).
+
+| Arm | Seeds | Hours to Blue's win (endgame 17) | Median |
+|---|---|---|---|
+| no Red forces | 3 | 28, 31, 31 | 31 |
+| Red air only | 6 | 31, 31, 31, 32, 32, 32 | 32 |
+| Red ground only, normal supply | 6 | 103, 103, 105, 107, 110, 149 | 106 |
+| Red ground only, infinite North supply | 6 | 96, 98, 114, 121, 127, 150 | 117 |
+| full war as shipped | 6 | 146, 149, 178, 188, 198, 212 | 183 |
+| full war, infinite North supply | 6 | 147, 186, 188, 189, 221, 329 | 188 |
+
+* About 31 h is the engine's floor (driving and the front-limited capture tasking). Red's ground army adds about 75 h; Red's air force alone adds 1 h, but with
+  the ground army present it adds about 77 h more. The North's supply rules change almost nothing (+5 to +11 h with infinite supply, inside the spread).
+* By h96 Red's air force kills 552 Blue vehicles and Blue loses 655 more to ground fire (Red ground units that survive longer); Red loses about 10 %
+  fewer vehicles to Blue aircraft (4,399 against 4,923).
+* So the slowdown is the air-ground combination, not supply: the player's leverage is more likely in the air war (Red's aircraft, airbases) than in production.

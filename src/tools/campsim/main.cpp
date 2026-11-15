@@ -3402,6 +3402,31 @@ static void ApplyKnobs(int argc, char **argv)
             continue;
         }
 
+        if (!strcmp(key, "noa2g"))
+        {
+            extern int g_nNoA2GTeams;
+            g_nNoA2GTeams = 0;
+
+            for (const char *p = val; *p;)
+            {
+                int t = atoi(p);
+
+                if (t > 0 and t < NUM_TEAMS)
+                    g_nNoA2GTeams |= 1 << t;
+
+                const char *c = strchr(p, ',');
+
+                if (!c)
+                    break;
+
+                p = c + 1;
+            }
+
+            printf("KNOB noa2g: team mask 0x%x requests no air-to-ground missions\n", g_nNoA2GTeams);
+            *eq = '=';
+            continue;
+        }
+
         if (!strcmp(key, "ascheck"))
         {
             extern bool g_bAsCheck;
@@ -5616,6 +5641,11 @@ int main(int argc, char **argv)
 
             if (g_bAsCheck)
                 printf("ASCHECK %lld lookups, %lld disagreements\n", gAsCheckCalls, gAsCheckMismatch);
+
+            extern int g_nNoA2GTeams, gNoA2GBlocked;
+
+            if (g_nNoA2GTeams)
+                printf("NOA2G %d air-to-ground mission requests blocked\n", gNoA2GBlocked);
         }
 
         printf("RESULT seed=%u endgame=%d engine=%d campaign_h=%.1f "
