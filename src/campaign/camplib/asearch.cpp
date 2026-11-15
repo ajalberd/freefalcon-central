@@ -1,4 +1,5 @@
 #include <stddef.h>
+#include <string.h>
 #include "cmpglobl.h"
 #include "asearch.h"
 //sfr: added for checks
@@ -223,6 +224,55 @@ int BasePathClass::CopyPath(BasePathClass *from_path)
 // AS_Data class
 // ==========================================
 
+// Artscout - 2026: the "where" of every node on the tried list, in a fixed open-addressing table, so AS_get_new_node does one
+// lookup instead of walking the whole tried list for each neighbour (that walk was ~10% of campsim's CPU). Static storage, not
+// the heap: extra heap allocations shift later addresses, and some campaign code orders by pointer, which changed det=1 wars.
+// One search runs at a time (one AS_DataClass, under its critical section); the pool caps the tried list at AS_POOL_SIZE.
+static const unsigned AS_TRIED_SLOTS = 1u << 15; // > 2 x AS_POOL_SIZE
+static void *sTriedKey[AS_TRIED_SLOTS];
+static unsigned sTriedGen[AS_TRIED_SLOTS];
+static unsigned sTriedNow = 1;
+// campsim ascheck=1: also walk the tried list as the stock code did and count disagreements with the table (should stay 0)
+bool g_bAsCheck = false;
+long long gAsCheckCalls = 0, gAsCheckMismatch = 0;
+
+static inline unsigned TriedSlot(void *p)
+{
+    unsigned long long x = (unsigned long long)(size_t)p;
+    x ^= x >> 17;
+    x *= 0x9E3779B97F4A7C15ull;
+    return (unsigned)(x >> 49) & (AS_TRIED_SLOTS - 1);
+}
+
+static inline void TriedClear(void)
+{
+    if (++sTriedNow == 0)
+    {
+        memset(sTriedGen, 0, sizeof(sTriedGen));
+        sTriedNow = 1;
+    }
+}
+
+static inline void TriedAdd(void *p)
+{
+    unsigned i = TriedSlot(p);
+
+    while (sTriedGen[i] == sTriedNow and sTriedKey[i] != p)
+        i = (i + 1) & (AS_TRIED_SLOTS - 1);
+
+    sTriedGen[i] = sTriedNow;
+    sTriedKey[i] = p;
+}
+
+static inline bool TriedHas(void *p)
+{
+    for (unsigned i = TriedSlot(p); sTriedGen[i] == sTriedNow; i = (i + 1) & (AS_TRIED_SLOTS - 1))
+        if (sTriedKey[i] == p)
+            return true;
+
+    return false;
+}
+
 AS_DataClass::AS_DataClass(void)
 {
     int i;
@@ -330,6 +380,7 @@ int AS_DataClass::ASSearch(Path p, void *origin, void *target,
             T->next = NULL;
             location->next = tried;
             tried = location;
+            TriedAdd(location->where);
             location = T;
         }
         else
@@ -476,6 +527,8 @@ void AS_DataClass::AS_attach_queues(void)
         waste = tried;
         tried = NULL;
     }
+
+    TriedClear();
 }
 
 // reattaches a node to the waste pile
@@ -554,21 +607,25 @@ void AS_DataClass::AS_merge(int)
 
 ASNode AS_DataClass::AS_get_new_node(int n)
 {
-    ASNode new_node, T;
+    ASNode new_node;
 
     // Ignore this neighbor if already tried
-    T = tried;
+    // (KCK's original walked the tried list here; the tried table holds the same set of locations.)
+    const bool triedHit = TriedHas(neighbors[n].where);
 
-    while (T not_eq NULL)
+    if (g_bAsCheck)
     {
-        // KCK: The following line is only usefull if the user's huristic overestimates -
-        // And even then, it only gets slightly better answers for a moderate cost.
-        // if (T->where == neighbors[n].where and neighbors[n].cost+neighbors[n].to_go > T->cost + T->to_go)
-        if (T->where == neighbors[n].where)
-            return NULL;
+        bool walk = false;
 
-        T = T->next;
+        for (ASNode T = tried; T not_eq NULL and not walk; T = T->next)
+            walk = T->where == neighbors[n].where;
+
+        gAsCheckCalls++;
+        gAsCheckMismatch += walk != triedHit;
     }
+
+    if (triedHit)
+        return NULL;
 
     if (waste)
     {

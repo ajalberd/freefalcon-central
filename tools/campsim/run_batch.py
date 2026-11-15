@@ -21,8 +21,28 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-EXE_DIR = os.path.normpath(os.environ.get("CAMPSIM_EXE_DIR") or os.path.join(
-    HERE, "..", "..", "src", "Falcon4___x64_Release", "Tools", "campsim"))  # CAMPSIM_EXE_DIR: a frozen copy
+# Which campsim: CAMPSIM_EXE_DIR (a frozen copy) wins; else the LTCG build (build_ltcg.ps1 -> ..\ff-campsim-ltcg, ~15% faster on the
+# 9850X3D) when it exists; else this checkout's own build. LTCG plays a slightly different war from the plain build (det=1 twins diverge
+# from hour 1), so compare arms only within one build.
+_REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
+_LTCG = os.path.join(os.path.dirname(_REPO), "ff-campsim-ltcg", "src", "Falcon4___x64_Release", "Tools", "campsim")
+EXE_DIR = os.path.normpath(os.environ.get("CAMPSIM_EXE_DIR") or (
+    _LTCG if os.path.exists(os.path.join(_LTCG, "campsim.exe")) else os.path.join(_REPO, "src", "Falcon4___x64_Release", "Tools", "campsim")))
+
+
+def _warn_stale_ltcg():
+    """The LTCG worktree is built from a commit; say so when it is not this checkout's HEAD (new knobs would be missing)."""
+    if os.path.normpath(EXE_DIR) != os.path.normpath(_LTCG):
+        return
+    try:
+        import subprocess as sp
+        lt = sp.run(["git", "-C", os.path.join(os.path.dirname(_REPO), "ff-campsim-ltcg"), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        me = sp.run(["git", "-C", _REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        if lt and me and lt != me:
+            print("note: campsim is the LTCG build of %s, this checkout is at %s (rebuild: powershell -File tools\\campsim\\build_ltcg.ps1 -Ref %s)"
+                  % (lt[:8], me[:8], me[:8]), file=sys.stderr)
+    except OSError:
+        pass
 # gamework/ when it exists (as the README says): it holds the variant saves and .tri scripts (both,
 # bothwr, ...) and fixed player options, so results do not shift when the install's pilot settings
 # change. Running against the install silently read no variant script -- no trigger fired at all.
@@ -264,6 +284,8 @@ def summarise(path):
 
 
 def main():
+    _warn_stale_ltcg()
+    print("campsim: %s" % EXE_DIR, file=sys.stderr)
     p = argparse.ArgumentParser()
     p.add_argument("--days", type=int, default=10)
     p.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3, 4])

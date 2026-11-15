@@ -3402,6 +3402,15 @@ static void ApplyKnobs(int argc, char **argv)
             continue;
         }
 
+        if (!strcmp(key, "ascheck"))
+        {
+            extern bool g_bAsCheck;
+            g_bAsCheck = atoi(val) != 0;
+            printf("KNOB ascheck = %d (A* tried table checked against the stock list walk)\n", (int)g_bAsCheck);
+            *eq = '=';
+            continue;
+        }
+
         if (!strcmp(key, "storepool"))
         {
             extern int g_nStorePool;
@@ -5600,6 +5609,14 @@ int main(int argc, char **argv)
         }
 
         DepotRepairReport();
+
+        {
+            extern bool g_bAsCheck;
+            extern long long gAsCheckCalls, gAsCheckMismatch;
+
+            if (g_bAsCheck)
+                printf("ASCHECK %lld lookups, %lld disagreements\n", gAsCheckCalls, gAsCheckMismatch);
+        }
 
         printf("RESULT seed=%u endgame=%d engine=%d campaign_h=%.1f "
                "wall_s=%.0f\n",

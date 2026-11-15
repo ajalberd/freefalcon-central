@@ -359,10 +359,13 @@ float GetMovementCost(GridIndex x, GridIndex y, MoveType move, int flags,
                     o = RailNearestOtherObjective(x, y);
 
                 // RV - Biker - Loop through ground units to find engineer battalion assigned for repair
-                VuListIterator uit(AllUnitList);
-                Unit u = GetFirstUnit(&uit);
-                GridIndex ux = 0, uy = 0;
+                // Artscout - 2026: only when the answer is used (a bridge under 30% status, below). Every intact bridge and port on
+                // every path search walked the whole unit list here (~30% of campsim's CPU); the result is the same.
                 bool assignedEng = false;
+                const bool engMatters = o and o->GetType() == TYPE_BRIDGE and o->GetObjectiveStatus() < 30;
+                VuListIterator uit(AllUnitList);
+                Unit u = engMatters ? GetFirstUnit(&uit) : NULL;
+                GridIndex ux = 0, uy = 0;
 
                 while (u)
                 {
