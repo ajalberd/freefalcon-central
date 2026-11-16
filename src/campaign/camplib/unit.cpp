@@ -5068,6 +5068,12 @@ uchar* UnitClass::GetDamageModifiers(void)
     return uc->DamageMod;
 }
 
+extern bool g_bAmmoPools;
+extern float gAmmoDef[][2];
+extern int gAmmoDiag[8][4];
+int AmmoPoolOf(int wid);
+float AmmoPoolRounds(UnitClass *u, int p);
+
 int UnitClass::CollectWeapons(uchar* dam, MoveType m, short w[], uchar wc[],
                               int dist)
 {
@@ -5097,6 +5103,14 @@ int UnitClass::CollectWeapons(uchar* dam, MoveType m, short w[], uchar wc[],
          i++)
     {
         bw = GetBestVehicleWeapon(i, dam, m, dist, &j);
+
+        // ammopools: a weapon whose pool is empty cannot fire
+        if (bw > 0 and g_bAmmoPools and IsBattalion() and GetCampID() >= 0 and GetCampID() < MAX_CAMP_ENTITIES and
+            AmmoPoolOf(bw) >= 0 and gAmmoDef[GetCampID()][AmmoPoolOf(bw)] >= 100.0F)
+        {
+            gAmmoDiag[GetTeam() % 8][1]++;
+            bw = 0;
+        }
 
         if (bw > 0 and CanShootWeapon(bw))
         {
@@ -5137,6 +5151,46 @@ int UnitClass::CollectWeapons(uchar* dam, MoveType m, short w[], uchar wc[],
         return 0;
 
     // Now do supply
+    // ammopools: pooled weapons fire in proportion to what is left of their pool, and spend it
+    if (g_bAmmoPools and IsBattalion() and GetCampID() >= 0 and GetCampID() < MAX_CAMP_ENTITIES)
+    {
+        float load[2] = {-1.0F, -1.0F};
+
+        for (i = 0; i < cw; i++)
+        {
+            const int p = AmmoPoolOf(w[i]);
+
+            if (p < 0)
+                continue;
+
+            if (load[p] < 0.0F)
+                load[p] = AmmoPoolRounds(this, p);
+
+            float &d = gAmmoDef[GetCampID()][p];
+            const float left = 100.0F - d;
+            int n = (int)(wc[i] * left / 100.0F);
+
+            if (n < 1)
+                n = left > 0.0F ? 1 : 0;
+
+            if (load[p] > 0.0F)
+            {
+                const float room = left * load[p] / 100.0F; // rounds still in the pool
+
+                if (n > room)
+                    n = room >= 1.0F ? (int)room : 1;
+
+                d += n * 100.0F / load[p];
+
+                if (d > 100.0F)
+                    d = 100.0F;
+            }
+
+            wc[i] = (uchar)n;
+            gAmmoDiag[GetTeam() % 8][0] += n;
+        }
+    }
+
     for (i = 0, shot = 0; i < cw; i++)
     {
         wc[i] = (wc[i] * sup) / 100; // Adjust for supply

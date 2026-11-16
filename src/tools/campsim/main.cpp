@@ -611,6 +611,43 @@ static void GtmLog(int hour)
         }
     }
 
+    // Ammunition pools (ammopools=1): per team, mean missile and shell pool, empty pools, rounds fired, refusals, refill spent
+    {
+        extern bool g_bAmmoPools;
+        extern float gAmmoDef[][2];
+        extern int gAmmoDiag[8][4];
+        float AmmoPoolRounds(UnitClass *u, int p);
+        static int prevAmmo[8][4];
+
+        if (g_bAmmoPools)
+            for (int t = 1; t < 8; t++)
+            {
+                int n[2] = {0, 0}, empty[2] = {0, 0};
+                double sum[2] = {0, 0};
+                VuListIterator ait(AllUnitList);
+
+                for (Unit u = GetFirstUnit(&ait); u; u = GetNextUnit(&ait))
+                {
+                    const int id = u->GetCampID();
+
+                    if (!u->IsBattalion() || u->IsDead() || u->GetTeam() != t || id < 0 || id >= MAX_CAMP_ENTITIES)
+                        continue;
+
+                    for (int p = 0; p < 2; p++)
+                        if (AmmoPoolRounds(u, p) > 0.0F)
+                            n[p]++, sum[p] += 100.0 - gAmmoDef[id][p], empty[p] += gAmmoDef[id][p] >= 100.0F;
+                }
+
+                if (n[0] + n[1])
+                    printf("AMMO h=%d team %d: missile pools %d, mean %.0f%%, %d empty | shell pools %d, mean %.0f%%, %d empty | last 6 h: %d pooled rounds fired, %d shots refused, %d supply points refilled\n",
+                           hour, t, n[0], n[0] ? sum[0] / n[0] : 0.0, empty[0], n[1], n[1] ? sum[1] / n[1] : 0.0, empty[1],
+                           gAmmoDiag[t][0] - prevAmmo[t][0], gAmmoDiag[t][1] - prevAmmo[t][1], gAmmoDiag[t][2] - prevAmmo[t][2]);
+
+                for (int k = 0; k < 4; k++)
+                    prevAmmo[t][k] = gAmmoDiag[t][k];
+            }
+    }
+
     // Aircraft fuel (always): what squadrons take at launch, get back, get from the pool, and what is left in the stock, per 6 h
     {
         extern int gAirFuel[8][6];
@@ -3398,6 +3435,21 @@ static void ApplyKnobs(int argc, char **argv)
             extern int g_nOffFuelCheat;
             g_nOffFuelCheat = atoi(val);
             printf("KNOB offfuel: an offensive sets the fuel pools (%d)\n", g_nOffFuelCheat);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "ammopools") or !strcmp(key, "ammoweight"))
+        {
+            extern bool g_bAmmoPools;
+            extern int g_nAmmoWeight;
+
+            if (!strcmp(key, "ammopools"))
+                g_bAmmoPools = atoi(val) != 0;
+            else
+                g_nAmmoWeight = atoi(val);
+
+            printf("KNOB ammopools %d (missiles and 75 mm+ shells counted per battalion), refill weight %d%%\n", (int)g_bAmmoPools, g_nAmmoWeight);
             *eq = '=';
             continue;
         }

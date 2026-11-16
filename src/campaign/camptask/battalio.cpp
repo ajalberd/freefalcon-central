@@ -2094,12 +2094,109 @@ CampaignTime BattalionClass::UpdateTime(void)
     return GROUND_UPDATE_CHECK_INTERVAL * CampaignSeconds;
 }
 
+
+// campsim experiment (ammopools=1, off = stock): per-battalion ammunition pools for the weapons that matter. A battalion's supply % is
+// spent on every round it fires, divided by its WHOLE load, small arms included, so an SA-2 site (8 missiles among ~1,000 rifle
+// rounds) could fire hundreds of missiles before running low. With the switch, guided weapons (pool 0) and guns of 75 mm or more
+// (pool 1) are counted against the unit's own load of that class: an empty pool cannot fire, a low one fires in proportion. A
+// pool's empty part is added to the battalion's supply need (ammoweight=PCT of the unit's vehicles per empty pool, default 100), so
+// the national pool, depots, delivery losses and strikes decide how fast it refills; supply that arrives fills the pools first.
+// gAmmoDef is the percent of each pool used (0 = full); not saved.
+bool g_bAmmoPools = false;
+int g_nAmmoWeight = 100;
+float gAmmoDef[MAX_CAMP_ENTITIES][2];
+int gAmmoDiag[8][4] = {{0}}; // per team: [0] pooled rounds fired, [1] shots refused for an empty pool, [2] supply points spent refilling
+
+int AmmoPoolOf(int wid)
+{
+    static signed char cache[8192];
+    static bool init = false;
+
+    if (not init)
+    {
+        memset(cache, 9, sizeof(cache));
+        init = true;
+    }
+
+    if (wid <= 0 or wid >= 8192 or not WeaponDataTable)
+        return -1;
+
+    if (cache[wid] != 9)
+        return cache[wid];
+
+    const WeaponClassDataType &w = WeaponDataTable[wid];
+    int p = -1;
+
+    if (w.GuidanceFlags or strstr(w.Name, "FROG"))
+        p = 0;
+    else
+    {
+        const char *mm = strstr(w.Name, "mm");
+
+        if (mm)
+        {
+            const char *d = mm;
+
+            while (d > w.Name and d[-1] >= '0' and d[-1] <= '9')
+                d--;
+
+            if (d < mm and atoi(d) >= 75)
+                p = 1;
+        }
+    }
+
+    cache[wid] = (signed char)p;
+    return p;
+}
+
+// Rounds of pool p the unit carries at full supply with the vehicles it has now
+float AmmoPoolRounds(UnitClass *u, int p)
+{
+    UnitClassDataType *uc = u->GetUnitClassData();
+    float n = 0.0F;
+
+    if (not uc)
+        return 0.0F;
+
+    for (int i = 0; i < VEHICLE_GROUPS_PER_UNIT; i++)
+    {
+        const int k = u->GetNumVehicles(i);
+
+        if (k <= 0 or not uc->VehicleType[i])
+            continue;
+
+        VehicleClassDataType *vc = GetVehicleClassData(uc->VehicleType[i]);
+
+        if (not vc)
+            continue;
+
+        for (int h = 0; h < HARDPOINT_MAX; h++)
+            if (vc->Weapons[h] > 0 and vc->Weapon[h] > 0 and AmmoPoolOf(vc->Weapon[h]) == p)
+                n += (float)k * vc->Weapons[h];
+    }
+
+    return n;
+}
+
+static bool AmmoUnit(UnitClass *u)
+{
+    const int id = u->GetCampID();
+    return g_bAmmoPools and u->IsBattalion() and id >= 0 and id < MAX_CAMP_ENTITIES;
+}
+
 int BattalionClass::GetUnitSupplyNeed(int have)
 {
     if (have)
         return (GetTotalVehicles() * GetUnitSupply()) / 100;
-    else
-        return (GetTotalVehicles() * (100 - GetUnitSupply())) / 100;
+
+    int need = (GetTotalVehicles() * (100 - GetUnitSupply())) / 100;
+
+    if (AmmoUnit(this)) // ammopools: an empty pool counts like the unit at 0% supply (x ammoweight)
+        for (int p = 0; p < 2; p++)
+            if (gAmmoDef[GetCampID()][p] > 0.0F and AmmoPoolRounds(this, p) > 0.0F)
+                need += (int)(GetTotalVehicles() * gAmmoDef[GetCampID()][p] / 100.0F * g_nAmmoWeight / 100.0F + 0.5F);
+
+    return need;
 }
 
 int BattalionClass::GetUnitFuelNeed(int have)
@@ -2158,6 +2255,28 @@ void BattalionClass::SupplyUnit(int supply, int fuel)
     }
     else if (GetMovementType() == Wheeled or GetMovementType() == Tracked)
         supply = supply + fuel / 2;
+
+    if (AmmoUnit(this) and supply > 0) // ammopools: arriving supply refills the pools first
+    {
+        const float veh = (float)GetTotalVehicles() * g_nAmmoWeight / 100.0F;
+
+        for (int p = 0; p < 2 and supply > 0 and veh > 0.0F; p++)
+        {
+            float &d = gAmmoDef[GetCampID()][p];
+
+            if (d <= 0.0F or AmmoPoolRounds(this, p) <= 0.0F)
+                continue;
+
+            const int cost = (int)(veh * d / 100.0F + 0.999F), take = cost < supply ? cost : supply;
+            d -= take * 100.0F / veh;
+
+            if (d < 0.0F)
+                d = 0.0F;
+
+            supply -= take;
+            gAmmoDiag[GetTeam() % 8][2] += take;
+        }
+    }
 
     got = (supply * 100) / GetTotalVehicles();
     SetUnitSupply(GetUnitSupply() + got);
