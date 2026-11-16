@@ -84,6 +84,10 @@ extern int g_nStoreCapPct, g_nStoreFillPct;
 // given up to PCT percent of the shortfall from the national pool through the ordinary supply-source path (road losses included), so a
 // full pool is never stranded next to starved units. Stock: nothing arrives.
 int g_nStorePool = 0;
+// campsim experiment (keepsup=TEAM / keeprepl=TEAM, 0 = stock): that team's factories and ports produce supply (keepsup) or
+// replacements (keeprepl) as if undamaged, so a strike on them costs only the other output. Splits what a strike on a side's
+// industry takes from it: the supply it makes, or the vehicles and aircraft that replace its losses.
+int g_nKeepSupTeam = 0, g_nKeepReplTeam = 0;
 // campsim storefuel=0 (1 = stock): stores hold supply only. With fuel in the stores they draw fuel from the national pool that squadrons
 // launch from, so every store that fills up takes fuel from the air force (Rolling Fire: Blue flights 1,123 -> 872 a day, refused for fuel
 // 198 -> 1,398), and ground units use fuel only as half a supply point anyway.
@@ -779,10 +783,10 @@ int ProduceSupplies(CampaignTime deltaTime)
                     }
                     else
                         supply[who] += FloatToInt32((
-                            s *
+                            ((g_nKeepSupTeam and who == g_nKeepSupTeam and o->static_data.class_data) ? (float)o->static_data.class_data->DataRate * power / 100 : (float)s) *
                             DataRateModSup)); // A.S.  2001-12-09 DataRateModification for supply and fuel only
                     replacements[who] += FloatToInt32((
-                        s *
+                        ((g_nKeepReplTeam and who == g_nKeepReplTeam and o->static_data.class_data) ? (float)o->static_data.class_data->DataRate * power / 100 : (float)s) *
                         DataRateModRepl)); // A.S.  2001-12-09 DataRateModification for replacements only
 
                     // *** old code ***

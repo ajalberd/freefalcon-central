@@ -3402,6 +3402,15 @@ static void ApplyKnobs(int argc, char **argv)
             continue;
         }
 
+        if (!strcmp(key, "keepsup") or !strcmp(key, "keeprepl"))
+        {
+            extern int g_nKeepSupTeam, g_nKeepReplTeam;
+            (!strcmp(key, "keepsup") ? g_nKeepSupTeam : g_nKeepReplTeam) = atoi(val);
+            printf("KNOB %s: team %d's factories and ports make it as if undamaged\n", key, atoi(val));
+            *eq = '=';
+            continue;
+        }
+
         if (!strcmp(key, "noa2g"))
         {
             extern int g_nNoA2GTeams;
