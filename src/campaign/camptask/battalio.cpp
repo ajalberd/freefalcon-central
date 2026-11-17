@@ -34,6 +34,7 @@ extern float gSupplyUseGround[]; // supply.cpp, g_bSupplySplitShares
 // the tank (not half a point of supply, as stock). gFuelDef is the percent of the tank used; diag per team: [0] points burned,
 // [1] moves refused for want of fuel.
 int g_nFuelTank = 0, g_nMoveFuel = 0;
+extern int g_nArtSupport; // campsim artsupport= (defined with the ammo pools below)
 // fuelslow=AT:MIN (0 = off, the hard stop above): a tank under AT percent slows the battalion linearly, to MIN percent of its speed at empty,
 // and an empty tank no longer refuses the move. fuelfight=PCT: the combat strength (AdjustForSupply) of an empty-tank unit falls to
 // (100-PCT) percent, linearly with the tank under AT (0 = off).
@@ -1588,6 +1589,16 @@ int BattalionClass::DoCombat()
                 if (RequestSupport((Unit)e, this))
                     ((Unit)e)->SetSupported(1);
             }
+            // campsim experiment (artsupport=1/2, 0 = stock): 1 = the battalion we fight calls its artillery on us at any odds
+            // (artillery only, no extra CAS requests); 2 = also we call our own artillery on our target
+            else if (g_nArtSupport and e->IsUnit() and e->GetDomain() == DOMAIN_LAND and not((Unit)e)->Supported())
+            {
+                if (RequestArtillerySupport((Unit)e, this))
+                    ((Unit)e)->SetSupported(1);
+            }
+
+            if (g_nArtSupport >= 2 and e->IsUnit() and e->GetDomain() == DOMAIN_LAND and not Supported())
+                RequestArtillerySupport(this, (Unit)e);
         }
 
         SetSupported(0); // Clear supported flag so we can ask again
@@ -2104,6 +2115,11 @@ CampaignTime BattalionClass::UpdateTime(void)
 // gAmmoDef is the percent of each pool used (0 = full); not saved.
 bool g_bAmmoPools = false;
 int g_nAmmoWeight = 100;
+// ammoload=PCT (default 100): each pool holds PCT % of the rounds the vehicle data lists, so the same fire empties it sooner.
+int g_nAmmoLoad = 100;
+int g_nArtSupport = 0; // artsupport= (see the support check in the combat update)
+// rounds each battalion has fired from each pool since the start (campsim AMMOTYPE readout); not saved
+float gAmmoFired[MAX_CAMP_ENTITIES][2];
 float gAmmoDef[MAX_CAMP_ENTITIES][2];
 int gAmmoDiag[8][4] = {{0}}; // per team: [0] pooled rounds fired, [1] shots refused for an empty pool, [2] supply points spent refilling
 
@@ -2175,6 +2191,14 @@ float AmmoPoolRounds(UnitClass *u, int p)
                 n += (float)k * vc->Weapons[h];
     }
 
+    if (n > 0.0F and g_nAmmoLoad != 100)
+    {
+        n = n * g_nAmmoLoad / 100.0F;
+
+        if (n < 1.0F)
+            n = 1.0F;
+    }
+
     return n;
 }
 
@@ -2182,6 +2206,37 @@ static bool AmmoUnit(UnitClass *u)
 {
     const int id = u->GetCampID();
     return g_bAmmoPools and u->IsBattalion() and id >= 0 and id < MAX_CAMP_ENTITIES;
+}
+
+// campsim experiment (samintel=HOURS, 0 = stock): a battalion whose missile pool has been empty for HOURS drops out of the SAM
+// threat map the air tasking and routing read (ScoreThreatFast), so the other side learns of it at a lag and plans as if it were
+// not there; it comes back the moment a refill puts missiles in the pool. gAmmoEmptySince: when the pool last ran dry (0 = not).
+int g_nSamIntel = 0;
+CampaignTime gAmmoEmptySince[MAX_CAMP_ENTITIES];
+
+void AmmoNoteState(UnitClass *u)
+{
+    if (not AmmoUnit(u))
+        return;
+
+    const int id = u->GetCampID();
+
+    if (gAmmoDef[id][0] >= 100.0F)
+    {
+        if (not gAmmoEmptySince[id])
+            gAmmoEmptySince[id] = TheCampaign.CurrentTime | 1;
+    }
+    else
+        gAmmoEmptySince[id] = 0;
+}
+
+bool AmmoKnownEmpty(UnitClass *u)
+{
+    if (not g_nSamIntel or not AmmoUnit(u))
+        return false;
+
+    const CampaignTime t = gAmmoEmptySince[u->GetCampID()];
+    return t and TheCampaign.CurrentTime - t >= (CampaignTime)g_nSamIntel * CampaignHours and AmmoPoolRounds(u, 0) > 0.0F;
 }
 
 int BattalionClass::GetUnitSupplyNeed(int have)
@@ -2276,6 +2331,8 @@ void BattalionClass::SupplyUnit(int supply, int fuel)
             supply -= take;
             gAmmoDiag[GetTeam() % 8][2] += take;
         }
+
+        AmmoNoteState(this);
     }
 
     got = (supply * 100) / GetTotalVehicles();

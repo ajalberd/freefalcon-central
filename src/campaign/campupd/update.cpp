@@ -355,6 +355,12 @@ int Detected(Unit u, FalconEntity *e, float *range)
     return retval;
 }
 
+// campsim experiment (artspot=1, 0 = stock): a battalion firing on a target it was sent by a support call (Supported()) uses the
+// caller's spotting and does not need to detect the target itself. gArtBlind counts, per team, battalions on a support call
+// that could not detect their target (the shot the stock game drops).
+int g_nArtSpot = 0;
+int gArtBlind[8] = {0};
+
 int DoCombat(CampBaseClass *att, FalconEntity *def)
 {
     uchar *damageMods;
@@ -374,8 +380,16 @@ int DoCombat(CampBaseClass *att, FalconEntity *def)
     if (((UnitClass *)att)->IsBattalion() and
         not((UnitClass *)att)->CanDetect(def))
     {
-        att->StepRadar(0, 0, 1);
-        return 0;
+        const bool onCall = ((UnitClass *)att)->Supported() and def->IsUnit() and def->OnGround();
+
+        if (onCall)
+            gArtBlind[att->GetTeam() % 8]++;
+
+        if (not(g_nArtSpot and onCall))
+        {
+            att->StepRadar(0, 0, 1);
+            return 0;
+        }
     }
 
     // END OF ADDED SECTION

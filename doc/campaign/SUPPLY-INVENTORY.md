@@ -1811,3 +1811,174 @@ Infinite supply = `useteam=6:0 startsup=6:100` (North battalions use none, start
 
 * Player-sized airbase strikes do not move the war within 6-seed noise; only (nearly) all airbases does. Removing every fighter is worth ~23 h; the rest of the air effect comes from Red's other squadrons.
 * **Correction to section 46:** "too dangerous" is the ground-SAM threat at the target (`ScoreThreatFast` in `BuildPackage`), and ~95 % of those refusals are OCA strikes on Red airbases and airstrips, which Blue only requests because Red has aircraft. They are not refused attacks on Red's army and do not explain the slowdown. What does track the war is how many CAS/BAI packages Blue builds (216-400 by h96); why Red air lowers that (escorts, aircraft tied up in counter-air and OCA, "no flight") is not measured yet.
+
+
+## 48. Power plants: the one strike that switches off a whole economy (2026-11-16; LTCG 0e9fbdda; det=1; 6 seeds, 14 days; runs stop at Blue's win; tags pl-pw-*)
+
+With `PowerGrid` on (the default), `ProduceSupplies` multiplies each factory's and port's supply and replacements, and each refinery's fuel, by the status of the nearest friendly power station (`FindNearestFriendlyPowerStation`, supply.cpp). One power plant at 0 % therefore zeroes every producer that hangs on it. Red has 14 power stations; the production map (Korea production map artifact, "supply that hangs on each power plant") shows a few of them carry most of Red's output.
+
+Arms: Red's power stations held destroyed from hour 24 (`blowat=24 blowsel=grid:red:0:N:1`; N=0 all, N=4 the first four). `ammopools=1` is the per-battalion missile and 75 mm+ shell pools (commit 0e9fbdda); with pools on, the shipped war takes 205 h instead of 183.
+
+| Arm | Hours to Blue's win (median, range) | Change | Blue / Red wins |
+|---|---|---|---|
+| pools off: shipped war | 183 (146-212) | | 6 / 0 |
+| pools off: North production 0 % (`prodcut=6:0`) | 172 | -11 | 6 / 0 |
+| pools off: Blue holds down Red factories and ports | 190 (129-208) | +7 | 6 / 0 |
+| **pools off: all 14 Red power stations out** | **149 (135-159)** | **-34** | 6 / 0 |
+| pools on: shipped war | 205 | | 5 / 0 |
+| pools on: Blue holds down Red factories and ports | 150 | -55 | 5 / 0 |
+| **pools on: all 14 Red power stations out** | **135 (107-153)** | **-70** | 5 / 0 |
+| pools on: 4 of the 14 out (player-sized) | 171 (129-260) | -34 | 5 / 0 |
+
+* First 6-seed reading: power plants looked like the strongest economic lever. The 12-seed checks below cut that to -22 h (pools off) and -28 h (pools on). With pools it is the largest of any economic arm: Red's missile pools fall to ~78 % with 6-8 battalions empty by h100.
+* Without pools, power out (149 h) beats even zero North production (172 h). Production alone cannot explain that.
+  **Not fuel:** power also scales Red's refineries, but striking the refineries directly gives 184 h (`pl-x-ship-ref`), and factories + ports + refineries held down together gives 211 h (`pl-s-bfacref`). Red's fuel refusals (AIRFUEL, team 6) rise as much with refineries struck as with power out, so fuel does not separate the arms.
+  Blue's air use roughly tracks the five arms (Blue aircraft flying CAS/BAI, mean h30-120: power out 35, shipped 31, prod 0 % 28, refineries 24, fac+port+ref 21), the same link section 47 found, but the gaps are small.
+* **12-seed check (seeds 7-12 added, same build and knobs): the pools-off power effect is mostly noise.**
+
+  | Arm, pools off | seeds 1-6 | seeds 7-12 | 12 seeds (median, range) |
+  |---|---|---|---|
+  | shipped war (`a2-ship`) | 183 | 168 | 177 (146-258) |
+  | all 14 Red power stations out (`pl-pw-off`) | 149 | 182 | 155 (135-210), -22 |
+  | Red factories + ports + refineries held down (`pl-s-bfacref`) | 211 | 200 | 206 (135-240), +29 |
+
+  Power out on seeds 7-12 is slower than the shipped war, so the "beats zero production" puzzle above was a 6-seed fluke; over 12 seeds it is a small, uncertain speed-up. Holding Red's factories, ports and refineries down makes Blue *slower* in both halves (+28 and +32); why is not known.
+* **12-seed check with pools on: the -70 h was mostly a slow 6-seed baseline.**
+
+  | Arm, pools on | seeds 1-6 | seeds 7-12 | 12 seeds (median, range) |
+  |---|---|---|---|
+  | pools on, nothing else (`pl-am-on`) | 206 | 163 | 163 (129-336), Blue 10 of 12 |
+  | all 14 Red power stations out (`pl-pw-on`) | 135 | 135 | **135 (107-336), -28**, Blue 11 of 12 |
+  | 4 nearest the front out (`pl-pw-on4`) | 171 | 142 | 148 (116-336), -15, Blue 11 of 12 |
+
+  Power out is the one arm that repeats (135 h in both halves): a real but modest effect, about a day. Four plants is about half of it and within the noise.
+  Pools on (163 h) is no longer slower than pools off (177 h), and the other pools-on arms of the ammunition section (Blue strikes Red factories 150 h, North production 0 % 145 h, 6 seeds each) are only -13 to -18 h against the 12-seed baseline, not -55 to -60. Their seeds 7-12 have not been run.
+* **Rest of the ammunition section on 12 seeds** (seeds 7-12 added; against pools on, 163 h):
+
+  | Arm, pools on | seeds 1-6 | seeds 7-12 | 12 seeds (median, range) | Blue / Red wins |
+  |---|---|---|---|---|
+  | North production 0 % (`pl-am-p0`) | 145 | 168 | 160 (112-203), -4 | 12 / 0 |
+  | Blue holds down Red factories and ports from h24 (`pl-am-fac`) | 150 | 149 | 149 (110-336), -14 | 10 / 0 |
+  | Blue holds down the 10 nearest Red airbases from h12 (`pl-am-ab`) | 134 | 141 | 134 (110-253), -29 | 12 / 0 |
+  | Red holds down Blue (ROK) factories and ports from h24 (`pl-am-hos`) | 245 | 283 | **270 (147-336), +107** | 10 / 2 |
+
+* Bottom line on 12 seeds: no strike on Red's economy moves the war by more than about a day, ammo pools or not. Power stations (-28 h) and the 10 nearest airbases (-29 h) are the best, and both repeated across the seed halves; factories and ports (-14 h) repeated but are small; zero North production does nothing.
+  The asymmetry is the finding: Red striking Blue's industry costs Blue more than four days and gives Red two wins. Blue's offensive runs on its economy; Red's defence does not run on Red's.
+* Four plants is a player-sized programme and is worth about half the full effect, but with a wide spread (129-260 h): which plants fall matters, which suits play (the map shows the player where to hit).
+* These are emergent and map-agnostic: any theater with power stations behaves the same. Nothing is tuned toward a Korea outcome.
+
+
+## 49. Ammunition loads and artillery that fires (2026-11-17; regular build of 0e9fbdda + uncommitted switches; `ammopools=1`; det=1; 12 seeds; runs stop at Blue's win)
+
+New campsim switches (all off by default): `ammoload=PCT` (each pool holds PCT % of the rounds the vehicle data lists); `artspot=1` (a battalion firing on a support call uses the caller's spotting); `artsupport=1/2` (1: the battalion under attack calls artillery at any odds, not only below odds 20; 2: attackers also call their own). Readouts: `AMMOTYPE` (daily, per team and unit class: load, rounds fired, pool left) and `ARTSUP` (6-hourly: calls answered, calls on a target the shooter could not see, fire-support fire events and mean range, weapon chosen).
+
+**Why artillery hardly fires.** Artillery shoots on its own target or on a support call (`RequestSupport`, only for a defender at odds < 20). `DoCombat` first requires the shooter to detect the target (`CanDetect`, added 2001 for jammers); artillery behind the front cannot, so ~2/3 of Red's support calls are dropped and the target cleared. Stock fire-support battalions fire a few dozen times per 6 h, at a mean 1-4 km: only when the enemy is on top of them. Shell pools are 96-100 % full after days even at 25 % loads; towed guns fire ~7 rounds per battalion per day.
+
+| Arm (all `ammopools=1`) | 12 seeds (median, range) | halves | Artillery fire events h0-72, Blue / Red |
+|---|---|---|---|
+| baseline | 171 (134-336), Blue 10 of 12 | 164 / 187 | 48 / 520 |
+| `ammoload=25` | 126 (109-185) | 130 / 123 | |
+| `ammoload=10` | 106 (76-182) | 113 / 106 | |
+| `ammoload=100 prodcut=6:0` | 159 (100-286) | 140 / 176 | |
+| `ammoload=25 prodcut=6:0` | 122 (100-146) | 123 / 122 | |
+| `ammoload=10 prodcut=6:0` | 104 (80-145) | 104 / 105 | |
+| `artspot=1` | **128 (104-142)** | 128 / 129 | 302 / 2,384 |
+| `artspot=1 artsupport=2` | 119 (99-163) | 119 / 121 | 540 / 3,755 |
+| `artspot=1 ammoload=25` | 113 (99-126) | 113 / 114 | 301 / 2,432 |
+| `artspot=1 ammoload=25 prodcut=6:0` | 120 (95-186) | 115 / 122 | 297 / 2,369 |
+
+* Smaller loads speed Blue a lot: Red runs out of missiles (at 10 %, Red air-defence pools 21 % left with 14 empty by h96), Blue on the offensive is resupplied.
+* Artillery that can use a caller's spotting fires ~5x as often, at a mean 14 km, and the war is 43 h faster with the halves agreeing. Red fires more shots than Blue, but Blue gains: on the attack, Blue's own artillery (6x the fire events) is what counts.
+* **Red production still does not matter.** Zero North production cuts Red's refills (68 supply points per 6 h to 2 at 10 % loads) but changes the hours by -12, -4, -3 and +7, all within noise. Why the lost refills do not show up in the war is not measured yet (at small loads Red is dry either way; at 100 % its pools barely drain).
+* Implication: both levers (loads, artillery spotting) change the war's pace; neither gives the player's economic strikes leverage. Red's defence would have to be resupply-limited at the front (delivery, depots, transport) rather than production-limited for strikes to bite.
+
+
+## 50. A bigger Red army with artillery that fires (2026-11-17; same build as section 49; `ammopools=1`; det=1; 12 seeds; runs stop at Blue's win)
+
+New saves (`make_team_size.py --classes`): `save0ra` doubles Red's 90 artillery battalions (Corps Arty, Towed Gun, HART Artillery, SP Guns, Towed Artillery; 427 -> 517 battalions); `save0rga` adds half again of the 112 manoeuvre battalions (Infantry, Armored, Mech, Motor Rifle; 573).
+
+| Red army | spotting off | `artspot=1` |
+|---|---|---|
+| shipped | 171 (134-336), Blue 10 of 12 | 128 (104-142), 12 of 12 |
+| x1.25 all (`save0r25`) | (249, 6 seeds, older build) | 195 (154-232), 12 of 12 |
+| artillery x2 (`save0ra`) | 225 (177-336), 10 of 12 | 208 (190-336), 11 of 12 |
+| x1.5 all (`save0r`) | (Red won, 6 seeds, older build) | 222 (200-336), 11 of 12, Red 1 |
+| artillery x2 + manoeuvre x1.5 (`save0rga`) | **336: Red wins 6, Blue 5** | **210 (168-336), 10 of 12** |
+
+| `save0rga` + `artspot=1`, player levers | 12 seeds | halves | Blue / Red wins |
+|---|---|---|---|
+| no strikes | 210 | 220 / 205 | 10 / 0 |
+| North production 0 % | 266 (151-336) | 295 / 217 | 10 / 0 |
+| Blue holds down Red factories and ports from h24 | 206 | 206 / 214 | 11 / 0 |
+| Blue holds down every Red power station from h24 | 210 | 215 / 210 | 9 / 1 |
+
+* More artillery is a real Red lever: doubling it alone costs Blue 54 h (spotting off).
+* Spotting is a strong attacker's lever and makes bigger Red armies playable: `save0rga` goes from a Red win to Blue at ~210 h. With spotting on, Red x1.25 to x1.5 or artillery x2 all land at 195-222 h, Blue winning 10-12 of 12: a slower war Blue still wins.
+* Economic strikes still do nothing against the stronger Red: factories and ports -4 h, power stations 0 h. Zero production reads +56 h (slower for Blue), but the halves disagree (295 / 217), so it is noise, not a reverse effect.
+
+
+## 51. Lagged intelligence on empty SAMs (2026-11-17; `samintel=HOURS`; regular build; `ammopools=1`; det=1; 12 seeds; runs stop at Blue's win)
+
+`samintel=H`: a battalion whose missile pool has been empty for H hours is left off the SAM threat map (`MakeCampMap(MAP_SAMCOVERAGE)`, read by `ScoreThreatFast` for tasking and routing), so the other side plans as if it were gone; a refill puts it back at once. `gAmmoEmptySince` records when each pool ran dry. The AMMO line gains "off the threat map as known empty".
+
+| Ammo loads | intel off | `samintel=6` | `samintel=1` |
+|---|---|---|---|
+| 10 % | 106 (76-182) | 125 (97-149) | 131 (105-142) |
+| 10 %, North production 0 % | 104 (80-145) | **110 (98-161), -15** | |
+| 25 % | 125 (109-185) | 139 (113-183) | |
+| 25 %, North production 0 % | 122 (100-146) | **117 (87-144), -23** | |
+
+* Few Red SAMs stay dry long enough to be known: mean 4.8 off the map over h0-72 with a 6 h lag, 9.1 with 1 h, 15.0 with 6 h and zero production. Most empty pools are refilled within hours.
+* **Traced (same day): there is no slowdown, and the production effect is weaker than the medians said.** The 12 outcomes are bimodal (a cluster near 105 h and one near 170 h); per seed, the intel makes some runs faster (seed 8: 182 -> 149 h) and some slower (seed 10: 76 -> 123 h), and a median of 12 jumps when one or two seeds change cluster. Means with a permutation test (20,000 shuffles):
+
+  | Comparison | mean before -> after | difference | p |
+  |---|---|---|---|
+  | loads 10 %: intel off -> 6 h | 122 -> 124 | +2 h | 0.88 |
+  | loads 10 %: intel off -> 1 h | 122 -> 125 | +3 h | 0.80 |
+  | loads 25 %: intel off -> 6 h | 131 -> 140 | +9 h | 0.36 |
+  | loads 10 %, intel off: production 0 % | 122 -> 106 | -16 h | 0.14 |
+  | loads 10 %, intel 6 h: production 0 % | 124 -> 116 | -8 h | 0.29 |
+  | loads 25 %, intel off: production 0 % | 131 -> 124 | -7 h | 0.40 |
+  | loads 25 %, intel 6 h: production 0 % | 140 -> 119 | -21 h | 0.01 |
+
+  The intel has no detectable effect on the war. Zero production at small loads points the same way in all four pairs (-7 to -21 h) but only one pair is clear on its own. "Both seed halves agree" is not a significance test; results from section 48 on, read by medians, should be re-scored the same way.
+
+
+## 52. Sections 48-50 re-scored by mean and permutation test (2026-11-17; `ff-bench/plan/rescore.py`; 12 seeds per arm; no Blue win = 336 h; 20,000 shuffles)
+
+Why: outcomes are bimodal (clusters near 105 h and 170 h) and some arms have seeds that never end, so a median of 12 jumps when one or two seeds change cluster (section 51). Means are pulled by the 336 h seeds instead, so read both; an effect counts as established at p < 0.05.
+
+| Section | Comparison | mean before -> after | difference | p | median before -> after |
+|---|---|---|---|---|---|
+| 48 pools off | all Red power stations out | 180 -> 162 | -17 | 0.15 | 177 -> 155 |
+| 48 pools off | Red factories+ports+refineries held down | 180 -> 198 | +18 | 0.20 | 177 -> 206 |
+| 48 | ammo pools on | 180 -> 200 | +21 | 0.39 | 177 -> 163 |
+| 48 pools on | all Red power stations out | 200 -> 154 | -46 | 0.12 | 163 -> 135 |
+| 48 pools on | 4 power stations out | 200 -> 182 | -18 | 0.55 | 163 -> 147 |
+| 48 pools on | North production 0 % | 200 -> 156 | -44 | 0.06 | 163 -> 160 |
+| 48 pools on | Red factories+ports held down | 200 -> 180 | -20 | 0.52 | 163 -> 149 |
+| 48 pools on | 10 nearest Red airbases held down | 200 -> 153 | -47 | 0.07 | 163 -> 134 |
+| 48 pools on | Red holds down Blue factories+ports | 200 -> 249 | +49 | 0.11 | 163 -> 270 |
+| 49 | **loads 25 %** | 198 -> 131 | **-67** | **0.001** | 171 -> 126 |
+| 49 | **loads 10 %** | 198 -> 122 | **-76** | **<0.001** | 171 -> 106 |
+| 49 | production 0 % at loads 100 / 25 / 10 % | | -29 / -7 / -16 | 0.27 / 0.39 / 0.14 | |
+| 49 | **artspot** | 198 -> 126 | **-71** | **<0.001** | 171 -> 128 |
+| 49 | artsupport=2 on top of artspot | 126 -> 123 | -4 | 0.62 | 128 -> 118 |
+| 49 | **loads 25 % on top of artspot** | 126 -> 113 | **-13** | **0.008** | 128 -> 113 |
+| 49 | artspot, loads 25 %: production 0 % | 113 -> 125 | +12 | 0.12 | 113 -> 120 |
+| 50 | Red artillery x2, spotting off | 198 -> 238 | +41 | 0.12 | 171 -> 225 |
+| 50 | **artillery x2 + manoeuvre x1.5, spotting off** | 198 -> 303 | **+105** | **<0.001** | 171 -> 336 |
+| 50 | **Red artillery x2, spotting on** | 126 -> 224 | **+97** | **<0.001** | 128 -> 208 |
+| 50 | **artillery x2 + manoeuvre x1.5, spotting on** | 126 -> 229 | **+103** | **<0.001** | 128 -> 209 |
+| 50 | **Red x1.25, spotting on** | 126 -> 192 | **+66** | **<0.001** | 128 -> 195 |
+| 50 | **Red x1.5, spotting on** | 126 -> 236 | **+110** | **<0.001** | 128 -> 222 |
+| 50 | artillery x2: spotting off -> on | 238 -> 224 | -15 | 0.47 | 225 -> 208 |
+| 50 | **artillery x2 + manoeuvre x1.5: spotting off -> on** | 303 -> 229 | **-73** | **0.003** | 336 -> 209 |
+| 50 | big Red: production 0 % | 229 -> 258 | +29 | 0.24 | 209 -> 265 |
+| 50 | big Red: factories+ports held down | 229 -> 230 | +1 | 0.96 | 209 -> 205 |
+| 50 | big Red: power stations out | 229 -> 234 | +5 | 0.84 | 209 -> 210 |
+
+* **Established:** smaller ammo loads, artillery spotting, and a bigger Red army (every variant) all move the war; spotting rescues Blue against the biggest Red army.
+* **Not established, but worth more seeds:** with pools on, power stations out (-46), zero production (-44, p 0.06) and the 10 nearest airbases (-47, p 0.07); Red striking Blue's industry (+49, p 0.11). The pools-on baseline has two undecided seeds (336 h), which inflates its mean, so these need 24 seeds before they are claimed.
+* **Nothing:** four power stations, factory and port strikes, `artsupport=2`, and every economic strike against the bigger Red army. No strike on Red's economy is established at 12 seeds.
+* Corrections to earlier text: section 48's "power stations repeat in both halves, -28 h" and section 50's "more artillery alone costs Blue 54 h" are not significant (p 0.12 each).

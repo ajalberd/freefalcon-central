@@ -1,6 +1,8 @@
 """Add ground battalions to one team in a Korea campaign save (balance tests: a bigger army for a side).
 
     python make_team_size.py --team 6 --step 2 --src save0 --out save0r     # DPRK battalions x1.5
+    python make_team_size.py --team 6 --step 1 --classes "Corps Arty,Towed Gun,HART Artillery,SP Guns,Towed Artillery" --out save0ra
+                                                                            # DPRK artillery x2
 
 Clones every <step>th battalion of <team> once per --copies, each clone placed exactly where its donor stands (same position and
 destination), so the bigger army has the same shape as the old one: front units at the front, reserves in the rear. Same record-clone
@@ -24,7 +26,7 @@ TDF = "terrdata/theaterdefinition/korea.tdf"
 U_PARENT = 0x20
 
 
-def build(team, copies, step, src, out):
+def build(team, copies, step, src, out, classes=None):
     ws = workspace.Session(GAME).workspace(TDF)
     cam = ws.units(src + ".cam")
     objs = ws.objectives(src + ".cam").objectives or []
@@ -46,7 +48,8 @@ def build(team, copies, step, src, out):
         return vu, c
 
     bns = sorted((u for u in cam.units if u["owner"] == team and u["kind"] == "battalion"), key=lambda u: (u["y"], u["x"]))
-    donors = bns[::max(1, step)]
+    pool = [u for u in bns if not classes or ws.db.class_name(u["classIndex"]) in classes]
+    donors = pool[::max(1, step)]
 
     if not donors:
         raise SystemExit("no battalions of team %d in %s" % (team, src))
@@ -83,8 +86,9 @@ def build(team, copies, step, src, out):
     out_path = os.path.join(ws.campaign_dir, out + ".cam")
     cam.path = out_path
     cam.save()
-    print("%s: team %d battalions %d -> %d (%d clones from every %dth); units %d -> %d" % (
-        out, team, len(bns), len(bns) + len(added), len(added), step, len(units2) - len(added), len(units2)))
+    print("%s: team %d battalions %d -> %d (%d clones from every %dth of %d%s); units %d -> %d" % (
+        out, team, len(bns), len(bns) + len(added), len(added), step, len(pool),
+        " (" + ", ".join(sorted(classes)) + ")" if classes else "", len(units2) - len(added), len(units2)))
     print(out_path)
     return out_path
 
@@ -96,5 +100,6 @@ if __name__ == "__main__":
     ap.add_argument("--step", type=int, default=2)
     ap.add_argument("--src", default="save0")
     ap.add_argument("--out", default="save0r")
+    ap.add_argument("--classes", default="", help="comma-separated unit class names (as the .UCD names them, e.g. 'Towed Gun,SP Guns') to clone; default all")
     a = ap.parse_args()
-    build(a.team, a.copies, a.step, a.src, a.out)
+    build(a.team, a.copies, a.step, a.src, a.out, {c.strip() for c in a.classes.split(",") if c.strip()} or None)

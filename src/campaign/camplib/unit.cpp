@@ -5071,6 +5071,11 @@ uchar* UnitClass::GetDamageModifiers(void)
 extern bool g_bAmmoPools;
 extern float gAmmoDef[][2];
 extern int gAmmoDiag[8][4];
+extern float gAmmoFired[][2];
+// campsim readout (ARTFIRE): per team, fire-support battalions only: [0] CollectWeapons calls, [1] vehicle groups whose best
+// weapon is a 75 mm+ gun, [2] best weapon something else, [3] no weapon at that range, [4] sum of firing distance (km)
+int gArtDiag[8][5] = {{0}};
+void AmmoNoteState(UnitClass *u);
 int AmmoPoolOf(int wid);
 float AmmoPoolRounds(UnitClass *u, int p);
 
@@ -5097,12 +5102,19 @@ int UnitClass::CollectWeapons(uchar* dam, MoveType m, short w[], uchar wc[],
         return 0; // JB 010305 CTD
 
     int mv = TeamInfo[GetTeam()]->max_vehicle[GetRClass()];
+    const bool artDiag = IsBattalion() and GetUnitNormalRole() == GRO_FIRESUPPORT and not MOVE_AIR(m);
+
+    if (artDiag)
+        gArtDiag[GetTeam() % 8][0]++, gArtDiag[GetTeam() % 8][4] += dist;
 
     for (i = 0; i < mv and class_data->VehicleType[i] and
                 cw < MAX_TYPES_PER_CAMP_FIRE_MESSAGE and wc[0] < max_salvos;
          i++)
     {
         bw = GetBestVehicleWeapon(i, dam, m, dist, &j);
+
+        if (artDiag and GetNumVehicles(i) > 0)
+            gArtDiag[GetTeam() % 8][bw <= 0 ? 3 : AmmoPoolOf(bw) == 1 ? 1 : 2]++;
 
         // ammopools: a weapon whose pool is empty cannot fire
         if (bw > 0 and g_bAmmoPools and IsBattalion() and GetCampID() >= 0 and GetCampID() < MAX_CAMP_ENTITIES and
@@ -5188,6 +5200,10 @@ int UnitClass::CollectWeapons(uchar* dam, MoveType m, short w[], uchar wc[],
 
             wc[i] = (uchar)n;
             gAmmoDiag[GetTeam() % 8][0] += n;
+            gAmmoFired[GetCampID()][p] += n;
+
+            if (p == 0)
+                AmmoNoteState(this);
         }
     }
 

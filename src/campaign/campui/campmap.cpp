@@ -48,6 +48,9 @@ int MAXOI;
 // Map coloring stuff
 // ==============================================
 
+bool AmmoKnownEmpty(UnitClass *u); // battalio.cpp, campsim samintel=
+int gSamIntelSkipped[8] = {0}; // per team: SAM units left off the last threat map as known empty
+
 uchar* MakeCampMap(int type, uchar* map_data, int csize)
 {
     GridIndex x, y, rx, ry;
@@ -123,10 +126,13 @@ uchar* MakeCampMap(int type, uchar* map_data, int csize)
         VuListIterator uit(AirDefenseList);
         Unit e;
         e = (Unit)uit.GetFirst();
+        memset(gSamIntelSkipped, 0, sizeof(gSamIntelSkipped));
 
         while (e)
         {
-            if (not e->Moving())
+            if (e->IsUnit() and AmmoKnownEmpty(e))
+                gSamIntelSkipped[e->GetTeam() % 8]++;
+            else if (not e->Moving())
             {
                 AddToThreatMap(e, map_data, team);
             }

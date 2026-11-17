@@ -638,13 +638,97 @@ static void GtmLog(int hour)
                             n[p]++, sum[p] += 100.0 - gAmmoDef[id][p], empty[p] += gAmmoDef[id][p] >= 100.0F;
                 }
 
+                extern int gSamIntelSkipped[8];
+
                 if (n[0] + n[1])
-                    printf("AMMO h=%d team %d: missile pools %d, mean %.0f%%, %d empty | shell pools %d, mean %.0f%%, %d empty | last 6 h: %d pooled rounds fired, %d shots refused, %d supply points refilled\n",
+                    printf("AMMO h=%d team %d: missile pools %d, mean %.0f%%, %d empty | shell pools %d, mean %.0f%%, %d empty | last 6 h: %d pooled rounds fired, %d shots refused, %d supply points refilled | off the threat map as known empty: %d\n",
                            hour, t, n[0], n[0] ? sum[0] / n[0] : 0.0, empty[0], n[1], n[1] ? sum[1] / n[1] : 0.0, empty[1],
-                           gAmmoDiag[t][0] - prevAmmo[t][0], gAmmoDiag[t][1] - prevAmmo[t][1], gAmmoDiag[t][2] - prevAmmo[t][2]);
+                           gAmmoDiag[t][0] - prevAmmo[t][0], gAmmoDiag[t][1] - prevAmmo[t][1], gAmmoDiag[t][2] - prevAmmo[t][2], gSamIntelSkipped[t]);
 
                 for (int k = 0; k < 4; k++)
                     prevAmmo[t][k] = gAmmoDiag[t][k];
+            }
+
+        // ARTSUP (every 6 h): artillery support calls answered, per team, last 6 h
+        {
+            extern int gArtSupDiag[8];
+            static int prevArt[8];
+
+            for (int t = 1; t < 8; t++)
+            {
+                extern int gArtDiag[8][5];
+                static int prevAD[8][5];
+                int a[5];
+
+                for (int k = 0; k < 5; k++)
+                    a[k] = gArtDiag[t][k] - prevAD[t][k], prevAD[t][k] = gArtDiag[t][k];
+
+                extern int gArtBlind[8];
+                static int prevBlind[8];
+                const int blind = gArtBlind[t] - prevBlind[t];
+                prevBlind[t] = gArtBlind[t];
+
+                if (gArtSupDiag[t] - prevArt[t] || a[0])
+                    printf("ARTSUP h=%d team %d: %d artillery support calls answered, %d support shots on a target the shooter could not see; "
+                           "fire-support battalions fired %d times (mean %.1f km): "
+                           "vehicle groups with a 75 mm+ gun %d, other weapon %d, nothing in range %d (last 6 h)\n",
+                           hour, t, gArtSupDiag[t] - prevArt[t], blind, a[0], a[0] ? (double)a[4] / a[0] : 0.0, a[1], a[2], a[3]);
+
+                prevArt[t] = gArtSupDiag[t];
+            }
+        }
+
+        // AMMOTYPE (every 24 h): per team and unit class (Name in the .UCD, e.g. Armor, Artillery, Air Defense) and pool:
+        // battalions, their total load now, rounds fired since the start, mean pool left, empty pools
+        extern float gAmmoFired[][2];
+        if (g_bAmmoPools && hour % 24 == 0)
+            for (int t = 1; t < 8; t++)
+            {
+                struct Row { char name[24]; int p, n, empty; double load, fired, left; } rows[64];
+                int nr = 0;
+                VuListIterator ait(AllUnitList);
+
+                for (Unit u = GetFirstUnit(&ait); u; u = GetNextUnit(&ait))
+                {
+                    const int id = u->GetCampID();
+
+                    if (!u->IsBattalion() || u->IsDead() || u->GetTeam() != t || id < 0 || id >= MAX_CAMP_ENTITIES || !u->GetUnitClassData())
+                        continue;
+
+                    for (int p = 0; p < 2; p++)
+                    {
+                        const float load = AmmoPoolRounds(u, p);
+
+                        if (load <= 0.0F)
+                            continue;
+
+                        char nm[24];
+                        snprintf(nm, sizeof(nm), "%s", u->GetUnitClassData()->Name);
+                        int k = 0;
+
+                        while (k < nr && (rows[k].p != p || strcmp(rows[k].name, nm)))
+                            k++;
+
+                        if (k == nr)
+                        {
+                            if (nr == 64)
+                                continue;
+
+                            memset(&rows[nr], 0, sizeof(Row));
+                            strcpy(rows[nr].name, nm);
+                            rows[nr].p = p;
+                            nr++;
+                        }
+
+                        rows[k].n++, rows[k].load += load, rows[k].fired += gAmmoFired[id][p], rows[k].left += 100.0 - gAmmoDef[id][p];
+                        rows[k].empty += gAmmoDef[id][p] >= 100.0F;
+                    }
+                }
+
+                for (int k = 0; k < nr; k++)
+                    printf("AMMOTYPE h=%d team %d %-8s %-20s battalions %3d, load %8.0f, fired %8.0f (%.1f loads), mean left %3.0f%%, empty %d\n",
+                           hour, t, rows[k].p ? "shells" : "missiles", rows[k].name, rows[k].n, rows[k].load, rows[k].fired,
+                           rows[k].load > 0 ? rows[k].fired / rows[k].load : 0.0, rows[k].left / rows[k].n, rows[k].empty);
             }
     }
 
@@ -3439,17 +3523,46 @@ static void ApplyKnobs(int argc, char **argv)
             continue;
         }
 
-        if (!strcmp(key, "ammopools") or !strcmp(key, "ammoweight"))
+        if (!strcmp(key, "samintel"))
+        {
+            extern int g_nSamIntel;
+            g_nSamIntel = atoi(val);
+            printf("KNOB samintel %d (a SAM battalion out of missiles for %d h leaves the threat map air tasking reads)\n", g_nSamIntel, g_nSamIntel);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "artspot"))
+        {
+            extern int g_nArtSpot;
+            g_nArtSpot = atoi(val);
+            printf("KNOB artspot %d (a battalion on a support call fires without detecting the target itself)\n", g_nArtSpot);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "artsupport"))
+        {
+            extern int g_nArtSupport;
+            g_nArtSupport = atoi(val);
+            printf("KNOB artsupport %d (1: any engaged battalion's enemy calls artillery; 2: and every engaged battalion calls its own)\n", g_nArtSupport);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "ammopools") or !strcmp(key, "ammoweight") or !strcmp(key, "ammoload"))
         {
             extern bool g_bAmmoPools;
-            extern int g_nAmmoWeight;
+            extern int g_nAmmoWeight, g_nAmmoLoad;
 
             if (!strcmp(key, "ammopools"))
                 g_bAmmoPools = atoi(val) != 0;
+            else if (!strcmp(key, "ammoload"))
+                g_nAmmoLoad = atoi(val);
             else
                 g_nAmmoWeight = atoi(val);
 
-            printf("KNOB ammopools %d (missiles and 75 mm+ shells counted per battalion), refill weight %d%%\n", (int)g_bAmmoPools, g_nAmmoWeight);
+            printf("KNOB ammopools %d (missiles and 75 mm+ shells counted per battalion), refill weight %d%%, load %d%%\n", (int)g_bAmmoPools, g_nAmmoWeight, g_nAmmoLoad);
             *eq = '=';
             continue;
         }

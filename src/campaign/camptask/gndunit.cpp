@@ -2120,6 +2120,9 @@ int GetPositionOrders(Unit e)
 // Ask for Artillery support
 // KCK NOTE: Two theories here - 1) Send GTM message, have it deal with it.
 // or  2) Find it ourselves and send the message. (I picked this one)
+// campsim readout: per team of the battalion asking, artillery support calls answered (an artillery battalion was sent a target)
+int gArtSupDiag[8] = {0};
+
 Unit RequestArtillerySupport(Unit req, Unit target)
 {
     VuGridIterator *myit;
@@ -2183,6 +2186,7 @@ Unit RequestArtillerySupport(Unit req, Unit target)
         // We need to actually send this unit a message
         art->SendUnitMessage(target->Id(), FalconUnitMessage::unitSupport, 0, 0,
                              0);
+        gArtSupDiag[team % 8]++;
     }
 
     delete myit;
@@ -2342,6 +2346,7 @@ int RequestSupport(Unit req, Unit target)
         // We need to actually send this unit a message
         art->SendUnitMessage(target->Id(), FalconUnitMessage::unitSupport, 0, 0,
                              0);
+        gArtSupDiag[team % 8]++;
     }
 
     delete myit;
