@@ -1996,3 +1996,19 @@ Why: outcomes are bimodal (clusters near 105 h and 170 h) and some arms have see
 * Red striking Blue's industry is a large, firm effect: Blue's offence runs on its economy.
 * Zero North production and the 10 nearest airbases only just pass p < 0.05 on 24 seeds, and each shrank in the new seeds; with several arms tested at once, treat both as probable but small (about a day). Power stations shrink to -26 h and are not established.
 * So with ammo pools on, cutting Red's economy has at most a modest effect; the asymmetry with Red's strikes on Blue (+83 h) stands.
+
+
+## 54. Build-dependent wars: an ATM bookkeeping bug, fixed (2026-11-17; commits 594b68f5, 0c94794e; regular build and LTCG of 0c94794e; 12 seeds)
+
+The LTCG campsim gave the same pools-on baseline as the regular build but a different artillery-spotting result (126 h vs 163 h, p = 0.001). `DETHASH` showed both builds identical until minute 8 of save0 seed 1, when Blue's request list held 71 vs 72 entries; `tracereq` showed one OCA request on Red airbase 1281 made and inserted identically by both, and removed only by the regular build.
+
+* **Cause:** `AirTaskingManagerClass` planning pass remembered handled requests by pointer (`seen[]`). A request freed mid-pass and a new one allocated at the same address was skipped until the next pass; which addresses get reused depends on the build. Fixed by giving every `MissionRequestClass` a serial on construction (copies too), kept in a side table so the class (the save-file layout) is unchanged. This is game code: the game had the same bug.
+* Also fixed on the way: `GetRoE` read past `RoEData` for team 0's garbage stance toward team 7 (-5141); now clamped to NoRelations. It changed almost nothing.
+* After the fix both builds give identical state hashes for the first 2,880 minutes; later in the war they still drift apart seed by seed (not yet traced), but the distributions agree:
+
+  | Arm (`ammopools=1`) | regular | LTCG |
+  |---|---|---|
+  | baseline | mean 155, median 148 | mean 159, median 148 |
+  | `artspot=1` | mean 164, median 141 | mean 158, median 154 |
+
+* **Every earlier campsim number came from builds with this bug.** The pools-on baseline moves from 198 h (mean) to about 157 h, and artillery spotting's -71 h (section 49) disappears: on the fixed LTCG build it is -2 h (p = 0.92). Comparisons within one build were fair as comparisons of that buggy game, but effect sizes must be re-measured on the fixed build before any is relied on.
