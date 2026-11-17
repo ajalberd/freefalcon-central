@@ -1982,3 +1982,17 @@ Why: outcomes are bimodal (clusters near 105 h and 170 h) and some arms have see
 * **Not established, but worth more seeds:** with pools on, power stations out (-46), zero production (-44, p 0.06) and the 10 nearest airbases (-47, p 0.07); Red striking Blue's industry (+49, p 0.11). The pools-on baseline has two undecided seeds (336 h), which inflates its mean, so these need 24 seeds before they are claimed.
 * **Nothing:** four power stations, factory and port strikes, `artsupport=2`, and every economic strike against the bigger Red army. No strike on Red's economy is established at 12 seeds.
 * Corrections to earlier text: section 48's "power stations repeat in both halves, -28 h" and section 50's "more artillery alone costs Blue 54 h" are not significant (p 0.12 each).
+
+
+## 53. The borderline pools-on arms on 24 seeds (2026-11-17; LTCG 0e9fbdda as seeds 1-12; seeds 13-24 added; `rescore.py`)
+
+| `ammopools=1`, against pools on alone | mean 24 seeds | difference | p | seeds 13-24 alone | Blue wins |
+|---|---|---|---|---|---|
+| all Red power stations out from h24 | 193 -> 167 | -26 | 0.16 | -6 (p 0.79) | 22 -> 22 |
+| North production 0 % | 193 -> 161 | -32 | 0.046 | -20 (p 0.39) | 22 -> 23 |
+| 10 nearest Red airbases held down from h12 | 193 -> 158 | -34 | 0.043 | -22 (p 0.35) | 22 -> 23 |
+| **Red holds down Blue factories and ports from h24** | 193 -> 275 | **+83** | **<0.001** | +116 (p <0.001) | 22 -> 15 |
+
+* Red striking Blue's industry is a large, firm effect: Blue's offence runs on its economy.
+* Zero North production and the 10 nearest airbases only just pass p < 0.05 on 24 seeds, and each shrank in the new seeds; with several arms tested at once, treat both as probable but small (about a day). Power stations shrink to -26 h and are not established.
+* So with ammo pools on, cutting Red's economy has at most a modest effect; the asymmetry with Red's strikes on Blue (+83 h) stands.

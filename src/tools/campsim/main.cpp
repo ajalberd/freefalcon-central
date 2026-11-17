@@ -5170,6 +5170,18 @@ static void DetHash(int minute)
 
     printf("DETHASH m=%d units %d %016llx flights %d %016llx objs %016llx creators %016llx atm req %d/%d pkg %d/%d\n", minute, nu, hu, nf, hf, ho,
            creators, req[2], req[6], pk[2], pk[6]);
+
+    // DETREQ (dethash= runs): team 2's pending air requests, to find which one differs between builds
+    if (TeamInfo[2] && TeamInfo[2]->atm && TeamInfo[2]->atm->requestList)
+        for (ListNode e = TeamInfo[2]->atm->requestList->GetFirstElement(); e; e = e->GetNext())
+        {
+            MissionRequestClass *m = (MissionRequestClass *)e->GetUserData();
+
+            if (m)
+                printf("DETREQ m=%d mis %d ctx %d pri %d tot %lu at %d,%d req %lu tgt %lu who %d vs %d flags %x tt %d act %d\n", minute, m->mission,
+                       m->context, m->priority, (unsigned long)m->tot, m->tx, m->ty, (unsigned long)m->requesterID.num_,
+                       (unsigned long)m->targetID.num_, m->who, m->vs, m->flags, m->tot_type, m->action_type);
+        }
 }
 
 int main(int argc, char **argv)
