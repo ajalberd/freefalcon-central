@@ -3541,6 +3541,15 @@ static void ApplyKnobs(int argc, char **argv)
             continue;
         }
 
+        if (!strcmp(key, "tracereq"))
+        {
+            extern int g_nTraceReqMin;
+            g_nTraceReqMin = atoi(val);
+            printf("KNOB tracereq %d min\n", g_nTraceReqMin);
+            *eq = '=';
+            continue;
+        }
+
         if (!strcmp(key, "roeclamp"))
         {
             extern int g_nRoEClamp;

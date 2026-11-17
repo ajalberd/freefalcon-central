@@ -46,6 +46,7 @@
 #include "invalidbufferexception.h"
 
 #include "debuggr.h"
+void TraceReq(const char *tag, class MissionRequestClass *r);
 extern int gAtmDiag[NUM_TEAMS][24];
 
 //#define TEST_SCRAMBLE 1
@@ -1357,11 +1358,13 @@ void AirTaskingManagerClass::ProcessRequest(MissionRequest request)
     Package pack = NULL;
     GridIndex px, py;
 
+    TraceReq("enter", request);
+
     if (request->flags bitand AMIS_IMMEDIATE)
     {
         // Immediately try to task this, or continue if we can't
         if (BuildDivert(request) == PRET_SUCCESS)
-            return;
+            { TraceReq("ret1", request); return; }
     }
 
     // Adjust target depending on mission type
@@ -1375,7 +1378,7 @@ void AirTaskingManagerClass::ProcessRequest(MissionRequest request)
         FindBestLocation(request, tankerList);
 
     if (not request->tx or not request->ty)
-        return;
+        { TraceReq("ret2", request); return; }
 
     // Adjust priority and times depending on it's inclusion in an action
     if (request->flags bitand REQF_PART_OF_ACTION)
@@ -1421,7 +1424,7 @@ void AirTaskingManagerClass::ProcessRequest(MissionRequest request)
 
             // 20% chance of ignoring it
             if (not(rand() % 5))
-                return;
+                { TraceReq("ret3", request); return; }
         }
     }
     else if (e->IsUnit() and (e->IsBattalion() or e->IsBrigade()))
@@ -1442,7 +1445,7 @@ void AirTaskingManagerClass::ProcessRequest(MissionRequest request)
 
             // 33% chance of ignoring it //Cobra removed this
             //if ( not (rand()%3))
-            //return;
+            //{ TraceReq("ret4", request); return; }
         }
     }
     else if (e->IsUnit() and e->IsTaskForce())
@@ -1485,7 +1488,7 @@ void AirTaskingManagerClass::ProcessRequest(MissionRequest request)
                     // be here is if we need additional interceptors.
                     if (request->targetID == pmis->targetID and
                         pmis->tot not_eq request->tot)
-                        return;
+                        { TraceReq("ret5", request); return; }
                 }
                 else
                 {
@@ -1513,7 +1516,7 @@ void AirTaskingManagerClass::ProcessRequest(MissionRequest request)
                                     request->mission, request->who, 0);
                         }
 
-                        return;
+                        { TraceReq("ret6", request); return; }
                     }
                 }
             }
@@ -1551,7 +1554,7 @@ void AirTaskingManagerClass::ProcessRequest(MissionRequest request)
         }
 
         if (not request->action_type and pmis->action_type)
-            return;
+            { TraceReq("ret7", request); return; }
 
         if ((pmis->tot_type == TYPE_LT or pmis->tot_type == TYPE_EQ) and
             timeleft < LONGRANGE_MIN_TIME)
@@ -1570,7 +1573,7 @@ void AirTaskingManagerClass::ProcessRequest(MissionRequest request)
                 pmis->tot > request->tot)
             {
                 if (pmis->tot > request->tot)
-                    return;
+                    { TraceReq("ret8", request); return; }
                 else
                 {
                     CampEnterCriticalSection();
@@ -1589,7 +1592,7 @@ void AirTaskingManagerClass::ProcessRequest(MissionRequest request)
             {
                 // Take the earlier request
                 if (pmis->tot <= request->tot)
-                    return;
+                    { TraceReq("ret9", request); return; }
 
                 CampEnterCriticalSection();
                 requestList->Remove(pp);
@@ -1603,8 +1606,9 @@ void AirTaskingManagerClass::ProcessRequest(MissionRequest request)
     *mis = *request;
 
     if (not mis)
-        return;
+        { TraceReq("ret10", request); return; }
 
+    TraceReq("insert", mis);
     requestList->InsertNewElement(mis->priority, mis, LADT_FREE_USER_DATA);
 
     // KCK: Increase the number of missions we're allowed to plan if this is a valid type

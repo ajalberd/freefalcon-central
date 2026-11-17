@@ -131,8 +131,27 @@ static bool AirToGroundMission(int m)
 
 int gNoA2GBlocked = 0;
 
+// campsim build-divergence hunt (tracereq=N): log every OCA-strike request (mission 13) during the first N campaign minutes
+int g_nTraceReqMin = 0;
+
+void TraceReq(const char *tag, MissionRequestClass *r)
+{
+    extern CampaignTime gTraceReqStart;
+
+    if (g_nTraceReqMin and not gTraceReqStart)
+        gTraceReqStart = TheCampaign.CurrentTime | 1;
+
+    if (not g_nTraceReqMin or not r or r->mission not_eq 13 or TheCampaign.CurrentTime - gTraceReqStart > (CampaignTime)g_nTraceReqMin * CampaignMinutes)
+        return;
+
+    printf("TRACEREQ t=%lu %s mis %d tgt %lu who %d vs %d pri %d tot %lu at %d,%d flags %x\n", (unsigned long)((TheCampaign.CurrentTime - gTraceReqStart) / CampaignSeconds),
+           tag, r->mission, (unsigned long)r->targetID.num_, r->who, r->vs, r->priority, (unsigned long)r->tot, r->tx, r->ty, r->flags);
+}
+CampaignTime gTraceReqStart = 0;
+
 int MissionRequestClass::RequestMission(void)
 {
+    TraceReq("request", this);
     if (g_nNoA2GTeams and who > 0 and who < NUM_TEAMS and (g_nNoA2GTeams bitand (1 << who)) and AirToGroundMission(mission))
     {
         gNoA2GBlocked++;
@@ -140,7 +159,10 @@ int MissionRequestClass::RequestMission(void)
     }
 
     if (not mission or priority < 0 or (vs and not GetRoE(who, vs, roe_check)))
+    {
+        TraceReq("roe/none", this);
         return -1;
+    }
 
     if ((TeamInfo[who]) and (TeamInfo[who]->atm) and
         (TeamInfo[who]->flags bitand TEAM_ACTIVE))
@@ -150,6 +172,7 @@ int MissionRequestClass::RequestMission(void)
         FalconMissionRequestMessage *message = new FalconMissionRequestMessage(
             TeamInfo[who]->atm->Id(), vuLocalSessionEntity.get());
         GetPriority(this);
+        TraceReq(priority > 0 ? "sent" : "priority0", this);
         message->dataBlock.request = *this;
         message->dataBlock.team = who;
 
