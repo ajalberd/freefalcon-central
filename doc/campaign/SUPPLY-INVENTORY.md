@@ -2032,3 +2032,17 @@ Baseline (save0, pools on, seeds 1-24): mean 175 h, median 164, Blue wins 23 of 
 * What survives the fix: lighter ammo loads still speed Blue up, but by about half as much as before (a day and a half, not three). A bigger Red army now slows Blue more than before: doubling the artillery alone is now firm (+63 h), and with 1.5x manoeuvre units Blue wins only 4 of 24 in 14 days. Red striking Blue's industry is unchanged (+88 h).
 * Strikes on Red's economy stay small: about a day at best, none firm once eight arms are tested together (airbases p = 0.04, production p = 0.08, power stations not established). The asymmetry stands: Blue's offence depends on its economy, Red's defence hardly does.
 * Artillery spotting (section 54) stays dropped.
+
+
+## 56. Pools-off baseline on the fixed build: what deploying the ATM fix does to the game (2026-11-17; LTCG of 0c94794e; 24 seeds; tag `fx-off`)
+
+The game runs with ammo pools off, so this is the war the ATM fix would ship.
+
+| Arm | mean | median | Blue wins | against |
+|---|---|---|---|---|
+| pre-fix, pools off (`a2-ship`, 12 seeds) | 180 | 177 | 12 / 12 | |
+| **fixed, pools off** | **207** | 191 | 22 / 24 (no Red wins) | +27 h vs pre-fix, p = 0.12 |
+| fixed, pools on (`lt3-base`) | 175 | 164 | 23 / 24 | -32 h vs pools off, p = 0.04 |
+
+* Deploying the fix leaves the shipped war about where it was, perhaps a day longer (not significant). Spread 153-336 h; two seeds run out the 14 days.
+* Pools now speed Blue up by about a day and a third (p = 0.04); before the fix they slowed it (+13 h). Red's SAMs and heavy guns running dry outweighs the extra supply strain.
