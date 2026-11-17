@@ -385,6 +385,8 @@ public:
     char max_to; // maximum block we found planes for
 public:
     MissionRequestClass(void);
+    MissionRequestClass(const MissionRequestClass &other);
+    MissionRequestClass &operator=(const MissionRequestClass &other) = default;
     ~MissionRequestClass(void);
     int RequestMission(void);
     int RequestEnemyMission(void);

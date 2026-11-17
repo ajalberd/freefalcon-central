@@ -569,7 +569,9 @@ int AirTaskingManagerClass::Task(void)
     flags or_eq ATM_NEW_REQUESTS;
 
     // Now traverse my request list
-    std::vector<MissionRequest> seen;
+    // by serial, not pointer: a request freed during the pass can be replaced by a new one at the same address (MissionRequestSerial)
+    extern unsigned long long MissionRequestSerial(const MissionRequestClass *m);
+    std::vector<unsigned long long> seen;
     lp = requestList->GetLastElement();
 
     while (lp)
@@ -589,10 +591,12 @@ int AirTaskingManagerClass::Task(void)
 
         // The list is walked again from the end after every build (below), so
         // remember which requests this pass has already looked at.
-        if (std::find(seen.begin(), seen.end(), mis) != seen.end())
+        const unsigned long long serial = MissionRequestSerial(mis);
+
+        if (serial and std::find(seen.begin(), seen.end(), serial) != seen.end())
             continue;
 
-        seen.push_back(mis);
+        seen.push_back(serial);
 
         if (missionsFilled >= missionsToFill and not mis->action_type and
             not(MissionData[mis->mission].flags bitand AMIS_FLYALWAYS))

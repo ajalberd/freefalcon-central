@@ -79,8 +79,45 @@ extern bool g_bAddIngressWP; // 2002-03-25 MN
 // MissionRequestClass
 // ======================================
 
+// Identity for ATM bookkeeping that must not depend on heap addresses. The ATM's planning pass remembered which requests it had
+// handled by pointer; a request freed during the pass and a new one allocated at the same address was then skipped, and which
+// addresses get reused differs between builds (the LTCG campsim fought a different war from the regular one). Each object gets
+// a serial when constructed (copies too) and loses it when destroyed. Kept outside the class: its size is the save-file layout.
+#include <mutex>
+#include <unordered_map>
+
+static std::mutex gReqSerialLock;
+static std::unordered_map<const MissionRequestClass *, unsigned long long> gReqSerial;
+static unsigned long long gReqSerialNext = 1;
+
+static void ReqSerialAdd(const MissionRequestClass *m)
+{
+    std::lock_guard<std::mutex> g(gReqSerialLock);
+    gReqSerial[m] = gReqSerialNext++;
+}
+
+static void ReqSerialDrop(const MissionRequestClass *m)
+{
+    std::lock_guard<std::mutex> g(gReqSerialLock);
+    gReqSerial.erase(m);
+}
+
+unsigned long long MissionRequestSerial(const MissionRequestClass *m)
+{
+    std::lock_guard<std::mutex> g(gReqSerialLock);
+    auto it = gReqSerial.find(m);
+    return it == gReqSerial.end() ? 0 : it->second;
+}
+
+MissionRequestClass::MissionRequestClass(const MissionRequestClass &other)
+{
+    memcpy((void *)this, (const void *)&other, sizeof(*this));
+    ReqSerialAdd(this);
+}
+
 MissionRequestClass::MissionRequestClass(void)
 {
+    ReqSerialAdd(this);
     targetID = FalconNullId;
     requesterID = FalconNullId;
     who = vs = 0;
@@ -107,6 +144,7 @@ MissionRequestClass::MissionRequestClass(void)
 
 MissionRequestClass::~MissionRequestClass(void)
 {
+    ReqSerialDrop(this);
     // Nothing to do here.
 }
 
