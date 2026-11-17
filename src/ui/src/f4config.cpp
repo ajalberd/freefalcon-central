@@ -754,6 +754,8 @@ float g_fAirFuelDays = 0.0f; // campaign: 0 = stock (squadron fuel is tracked bu
 char g_strAirFuelRates[0x100] = ""; // campaign: "TEAM:UNITS,..." fuel units one aircraft of that team draws at launch per day (Korea Rolling Fire, measured: "2:382,4:1528,5:909,6:668"); a team not listed has no air fuel model. "AirFuelRates".
 bool g_bAirFuelAware = false; // campaign: air tasking passes over a squadron the fuel model would refuse and gives the request to the next squadron (needs AirFuelDays). "AirFuelAware".
 char g_strAirliftFuelPct[0x100] = ""; // campaign: "TEAM:PCT,..." an airlift landing of that team keeps this percent of its fuel credit (stock 100: fuel from nothing). "AirliftFuelPct".
+extern bool g_bAmmoPools; // battalio.cpp: 1 = battalions count guided weapons and 75 mm+ shells in pools refilled through supply (0 = stock). "AmmoPools".
+extern int g_nAmmoLoad, g_nAmmoWeight; // battalio.cpp: pool size as % of the listed load (100); supply need per empty pool as % of the unit's vehicles (100). "AmmoLoad", "AmmoWeight".
 extern int g_nOffFuelCheat; // team.cpp: 1 = a ground offensive tops up the attacker's fuel pool and caps the enemy's (stock); 0 = off. "OffFuelCheat".
 char g_strReinforceHold[0x100] = ""; // campaign: "TEAM:EVENT,..." -- a team's reinforcement clock stands still until that trigger-script event fires (e.g. "2:12": Blue's reinforcements come after Russia joins in chn_appr2), then runs on. "ReinforceHold".
 char g_strReinforceForwardTypes[0x100] = ""; // campaign: aircraft types ("F-16,...", substring of the name) whose arriving reinforcement squadrons are based at their side's most forward airbase (nearest enemy ground, status 50%+). "ReinforceForwardTypes".
@@ -2032,6 +2034,7 @@ static ConfigOption<bool> BoolOpts[] = {
     {"AirliftRunway", &g_bAirliftRunway}, // 1 = no airlift credit for a landing at an airbase with no working runway
     {"AirliftNeed", &g_bAirliftNeed}, // 1 = airlift credit is capped by the need around the destination
     {"AirFuelAware", &g_bAirFuelAware}, // 1 = air tasking skips squadrons the air fuel model would refuse
+    {"AmmoPools", &g_bAmmoPools}, // campaign: 1 = missiles and heavy shells come from per-battalion pools refilled by supply
     {"ReplSplitFix", &g_bReplSplitFix}, // 1 = ground units always keep a share of the replacement pool
     {"SupplySplitShares", &g_bSupplySplitShares}, // 1 = ground and air get separate shares of the supply pool
     {"AlertScramble", &g_bAlertScramble}, // 1 = alert flights scramble against intercepts
@@ -2456,6 +2459,8 @@ static ConfigOption<int> IntOpts[] = {
     {"GtmKeepCaptureStall", &g_nGtmKeepCaptureStall}, // hours a kept attacker may stand still before it is re-tasked
     {"NavalAI", &g_nNavalAI}, // campaign: 1 = ships sortie, patrol and sail port to port, 0 = old behaviour
     {"NavalTankerFuel", &g_nNavalTankerFuel}, // fuel per docked sea tanker, scaled by missing refinery output (0 = off)
+    {"AmmoLoad", &g_nAmmoLoad}, // campaign (AmmoPools): pool size, % of the rounds the vehicle data lists
+    {"AmmoWeight", &g_nAmmoWeight}, // campaign (AmmoPools): supply need per empty pool, % of the unit's vehicles
     {"SimToGridFix", &g_nSimToGridFix}, // campaign: 1 = floor the sim->grid conversion (ground units can move again), 0 = old rounding
     {"OffFuelCheat", &g_nOffFuelCheat}, // campaign: 1 = a ground offensive sets the fuel pools (stock), 0 = it does not
     {"RwrFont", &g_nRwrFont}, // Artscout - 2026 (RWR): -1 = one size below the MFD font, else 0..3

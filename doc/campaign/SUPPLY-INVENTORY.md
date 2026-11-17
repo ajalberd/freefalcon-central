@@ -2046,3 +2046,12 @@ The game runs with ammo pools off, so this is the war the ATM fix would ship.
 
 * Deploying the fix leaves the shipped war about where it was, perhaps a day longer (not significant). Spread 153-336 h; two seeds run out the 14 days.
 * Pools now speed Blue up by about a day and a third (p = 0.04); before the fix they slowed it (+13 h). Red's SAMs and heavy guns running dry outweighs the extra supply strain.
+
+
+## 57. Ammo pools made ready for the game (2026-11-17; commit 15507103)
+
+* **Saved:** pools go into the campaign save as their own `amo` record (VU_ID, used % of each pool, when the missile pool ran dry). The unit record, and so the save and network layout, is unchanged; a save without the record (older, or made with pools off) loads with every pool full.
+* **Slot reuse fixed:** a battalion made or loaded clears its campaign slot's pool state; before, a reinforcement inherited the empty pools of whatever unit last held its slot.
+* **Game switch:** `set g_bAmmoPools 1` in FFViper.cfg (default 0), with `g_nAmmoLoad` (pool size, % of the listed load, 100) and `g_nAmmoWeight` (supply need per empty pool, 100).
+* **Round trip (campsim savecam, save0 seed 1, 48 h):** 120 used missile pools and 64 used shell pools saved; 119 and 63 restored. The reloaded campaign has 555 battalions against 561 at save time: the unit save drops 6 (likely dead ones), with one used pool among them.
+* Not built into the game exe, not flown. Batch comparisons made before this commit are unaffected except that reinforcements now start full.
