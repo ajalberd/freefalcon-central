@@ -2012,3 +2012,23 @@ The LTCG campsim gave the same pools-on baseline as the regular build but a diff
   | `artspot=1` | mean 164, median 141 | mean 158, median 154 |
 
 * **Every earlier campsim number came from builds with this bug.** The pools-on baseline moves from 198 h (mean) to about 157 h, and artillery spotting's -71 h (section 49) disappears: on the fixed LTCG build it is -2 h (p = 0.92). Comparisons within one build were fair as comparisons of that buggy game, but effect sizes must be re-measured on the fixed build before any is relied on.
+
+
+## 55. The main levers re-measured on the fixed build (2026-11-17; LTCG of 0c94794e; `ammopools=1`; 24 seeds per arm; `ff-bench/plan/run_fixed24.sh`, `rescore_fixed.py`)
+
+Baseline (save0, pools on, seeds 1-24): mean 175 h, median 164, Blue wins 23 of 24. Seeds 13-24 run longer than 1-12 (159), so the 24-seed baseline sits above section 54's.
+
+| Lever | mean | difference | p | Blue wins | pre-fix (sections 49, 50, 53) |
+|---|---|---|---|---|---|
+| **ammo loads 25 %** | 138 | **-36** | 0.009 | 23 | -67 (p 0.001) |
+| **ammo loads 10 %** | 131 | **-44** | <0.001 | 24 | -76 (p <0.001) |
+| **Red artillery x2** (`save0ra`) | 238 | **+63** | <0.001 | 22 | +41 (p 0.12) |
+| **Red artillery x2 + manoeuvre x1.5** (`save0rga`) | 319 | **+145** | <0.001 | 4 | +105 (p <0.001) |
+| North production 0 % | 154 | -21 | 0.08 | 24 | -32 (p 0.046) |
+| all Red power stations out from h24 | 161 | -14 | 0.35 | 23 | -26 (p 0.16) |
+| 10 nearest Red airbases held down from h12 | 151 | -24 | 0.04 | 24 | -34 (p 0.043) |
+| **Red holds down Blue factories and ports from h24** | 262 | **+88** | <0.001 | 20 | +83 (p <0.001) |
+
+* What survives the fix: lighter ammo loads still speed Blue up, but by about half as much as before (a day and a half, not three). A bigger Red army now slows Blue more than before: doubling the artillery alone is now firm (+63 h), and with 1.5x manoeuvre units Blue wins only 4 of 24 in 14 days. Red striking Blue's industry is unchanged (+88 h).
+* Strikes on Red's economy stay small: about a day at best, none firm once eight arms are tested together (airbases p = 0.04, production p = 0.08, power stations not established). The asymmetry stands: Blue's offence depends on its economy, Red's defence hardly does.
+* Artillery spotting (section 54) stays dropped.
