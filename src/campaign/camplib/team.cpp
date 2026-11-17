@@ -2127,6 +2127,13 @@ void LoadPriorityTables(void)
     }
 }
 
+// A stance outside NoRelations..War (team 0's toward some teams in the Korea saves) used to index past RoEData, so the answer was
+// whatever byte sat there: it changed with the build's memory layout (regular vs LTCG campsim gave different wars). Diagnostic
+// (campsim ROEBAD line): how often, and the first few cases with the byte that would have been read.
+int gRoEBad = 0;
+int gRoEBadLog[8][5];
+int g_nRoEClamp = 1; // an out-of-range stance reads as NoRelations instead of past the table (campsim roeclamp=0: the old read)
+
 // This is high level RoE. Lower level Rules of Engagement are dealt with on the unit level.
 int GetRoE(Team a, Team b, int type)
 {
@@ -2134,7 +2141,24 @@ int GetRoE(Team a, Team b, int type)
 
     if (TeamInfo[a])
     {
-        return RoEData[type][TeamInfo[a]->stance[b]];
+        const int s = TeamInfo[a]->stance[b];
+
+        if (s < 0 or s > War)
+        {
+            if (gRoEBad < 8)
+            {
+                int *L = gRoEBadLog[gRoEBad];
+                L[0] = a, L[1] = b, L[2] = type, L[3] = s;
+                L[4] = (type >= 0 and type <= ROE_NAVAL_BOMBARD) ? ((const uchar *)RoEData)[type * (War + 1) + s] : -1;
+            }
+
+            gRoEBad++;
+
+            if (g_nRoEClamp)
+                return RoEData[type][NoRelations];
+        }
+
+        return RoEData[type][s];
     }
     else
     {

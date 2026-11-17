@@ -649,6 +649,24 @@ static void GtmLog(int hour)
                     prevAmmo[t][k] = gAmmoDiag[t][k];
             }
 
+        // ROEBAD (every 6 h): GetRoE calls with an out-of-range stance, and the first cases
+        {
+            extern int gRoEBad;
+            extern int gRoEBadLog[8][5];
+            static int prevRoE = 0;
+
+            if (gRoEBad != prevRoE)
+            {
+                printf("ROEBAD h=%d: %d GetRoE calls with an out-of-range stance (cumulative %d); first:", hour, gRoEBad - prevRoE, gRoEBad);
+
+                for (int k = 0; k < 8 && k < gRoEBad; k++)
+                    printf(" [a%d b%d type%d stance%d byte%d]", gRoEBadLog[k][0], gRoEBadLog[k][1], gRoEBadLog[k][2], gRoEBadLog[k][3], gRoEBadLog[k][4]);
+
+                printf("\n");
+                prevRoE = gRoEBad;
+            }
+        }
+
         // ARTSUP (every 6 h): artillery support calls answered, per team, last 6 h
         {
             extern int gArtSupDiag[8];
@@ -3519,6 +3537,15 @@ static void ApplyKnobs(int argc, char **argv)
             extern int g_nOffFuelCheat;
             g_nOffFuelCheat = atoi(val);
             printf("KNOB offfuel: an offensive sets the fuel pools (%d)\n", g_nOffFuelCheat);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "roeclamp"))
+        {
+            extern int g_nRoEClamp;
+            g_nRoEClamp = atoi(val);
+            printf("KNOB roeclamp %d (1, default: an out-of-range team stance reads as NoRelations; 0: reads past the table as before)\n", g_nRoEClamp);
             *eq = '=';
             continue;
         }
