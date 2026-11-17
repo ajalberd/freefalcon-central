@@ -5825,6 +5825,9 @@ int UnitClass::GetUnitWeaponCount(int hp, int slot)
 // Functions on units
 // ============================================
 
+void AmmoSavePools(char *scenario); // battalio.cpp
+int AmmoLoadPools(char *scenario);
+
 void SaveUnits(char* scenario)
 {
     long size;
@@ -5843,6 +5846,8 @@ void SaveUnits(char* scenario)
     fwrite(buffer, size, 1, fp);
     CloseCampFile(fp);
     delete buffer;
+
+    AmmoSavePools(scenario); // ammo pools: their own "amo" record (battalio.cpp)
 }
 
 //sfr: added to size(as remaining) to DecodeUnitData
@@ -5870,6 +5875,7 @@ int LoadUnits(char* scenario)
     //updated the call to include remaining value
     DecodeUnitData(&data_ptr, &rem, NULL);
     delete cd.data;
+    AmmoLoadPools(scenario); // ammo pools: restore the "amo" record, if the save has one (battalio.cpp)
 
     // KCK HACK: Reset any saved off player slots
     VuListIterator myit(AllAirList);

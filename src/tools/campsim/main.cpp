@@ -5419,6 +5419,30 @@ int main(int argc, char **argv)
 
     STEP("campaign loaded");
 
+    // ammo pools as loaded (a save's "amo" record restores them; a new campaign starts full)
+    {
+        extern float gAmmoDef[][2];
+        int n = 0, used[2] = {0, 0};
+        double sum[2] = {0, 0};
+        VuListIterator lit(AllUnitList);
+
+        for (Unit u = GetFirstUnit(&lit); u; u = GetNextUnit(&lit))
+        {
+            const int id = u->GetCampID();
+
+            if (!u->IsBattalion() || id < 0 || id >= MAX_CAMP_ENTITIES)
+                continue;
+
+            n++;
+
+            for (int p = 0; p < 2; p++)
+                used[p] += gAmmoDef[id][p] > 0.0F, sum[p] += gAmmoDef[id][p];
+        }
+
+        printf("AMMOLOAD battalions %d: missile pools used %d (mean used %.2f%%), shell pools used %d (mean used %.2f%%)\n",
+               n, used[0], n ? sum[0] / n : 0.0, used[1], n ? sum[1] / n : 0.0);
+    }
+
     // Terrain audit (CAMPSIM_MAPTERRAIN=1): how much of the map a tracked column can enter, how much of it
     // carries a road (the cost drops with PATH_ROADOK), and whether the objectives sit on either. Meant for
     // comparing a converted theatre against a hand-built one -- Korea, in this case -- when units will not
@@ -5850,6 +5874,29 @@ int main(int argc, char **argv)
 
         if (gSaveCam[0])
         {
+            {
+                extern float gAmmoDef[][2];
+                int n = 0, used[2] = {0, 0};
+                double sum[2] = {0, 0};
+                VuListIterator sit(AllUnitList);
+
+                for (Unit u = GetFirstUnit(&sit); u; u = GetNextUnit(&sit))
+                {
+                    const int id = u->GetCampID();
+
+                    if (!u->IsBattalion() || id < 0 || id >= MAX_CAMP_ENTITIES)
+                        continue;
+
+                    n++;
+
+                    for (int p = 0; p < 2; p++)
+                        used[p] += gAmmoDef[id][p] > 0.0F, sum[p] += gAmmoDef[id][p];
+                }
+
+                printf("AMMOSAVE battalions %d: missile pools used %d (mean used %.2f%%), shell pools used %d (mean used %.2f%%)\n",
+                       n, used[0], n ? sum[0] / n : 0.0, used[1], n ? sum[1] / n : 0.0);
+            }
+
             int ok = TheCampaign.SaveCampaign(game_Campaign, gSaveCam, 0);
             printf("SAVECAM %s -> %d\n", gSaveCam, ok);
             fflush(stdout);

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include <intrin.h>
+#include <vector>
 #include "cmpglobl.h"
 #include "campterr.h"
 
@@ -35,6 +36,7 @@ extern float gSupplyUseGround[]; // supply.cpp, g_bSupplySplitShares
 // [1] moves refused for want of fuel.
 int g_nFuelTank = 0, g_nMoveFuel = 0;
 extern int g_nArtSupport; // campsim artsupport= (defined with the ammo pools below)
+void AmmoResetSlot(int id); // ammo pools: clear the per-slot state a new or loaded battalion must not inherit (below)
 // fuelslow=AT:MIN (0 = off, the hard stop above): a tank under AT percent slows the battalion linearly, to MIN percent of its speed at empty,
 // and an empty tank no longer refuses the move. fuelfight=PCT: the combat strength (AdjustForSupply) of an empty-tank unit falls to
 // (100-PCT) percent, linearly with the tank under AT (0 = off).
@@ -277,6 +279,7 @@ BattalionClass::BattalionClass(ushort type, Unit parent)
     : GroundUnitClass(type, GetIdFromNamespace(NonVolatileNS))
 {
     InitLocalData(parent);
+    AmmoResetSlot(GetCampID()); // a new unit can take a dead one's campaign slot: start with full pools
 }
 
 BattalionClass::BattalionClass(VU_BYTE **stream, long *rem)
@@ -286,6 +289,7 @@ BattalionClass::BattalionClass(VU_BYTE **stream, long *rem)
     // battalion arrived at the first reinforcement tick whatever hour its scenario gave it (6..96).
     short savedLevel = (short)GetUnitReinforcementLevel();
     InitLocalData(NULL);
+    AmmoResetSlot(GetCampID()); // full until AmmoLoadPools (after the units load) restores what the save recorded
 
     if (g_nBattalionReinforceFix)
         SetReinforcement(savedLevel);
@@ -2237,6 +2241,131 @@ bool AmmoKnownEmpty(UnitClass *u)
 
     const CampaignTime t = gAmmoEmptySince[u->GetCampID()];
     return t and TheCampaign.CurrentTime - t >= (CampaignTime)g_nSamIntel * CampaignHours and AmmoPoolRounds(u, 0) > 0.0F;
+}
+
+void AmmoResetSlot(int id)
+{
+    if (id < 0 or id >= MAX_CAMP_ENTITIES)
+        return;
+
+    gAmmoDef[id][0] = gAmmoDef[id][1] = 0.0F;
+    gAmmoFired[id][0] = gAmmoFired[id][1] = 0.0F;
+    gAmmoEmptySince[id] = 0;
+}
+
+// The pools are saved as their own record in the campaign save ("amo"), keyed by each battalion's VU_ID, so the unit record
+// (the save and network layout) is unchanged and older saves load with full pools. Only battalions with a used pool are written.
+static const int AMMO_SAVE_MAGIC = 0x314F4D41; // "AMO1"
+
+struct AmmoSaveRec
+{
+    VU_ID id;
+    float def[2];
+    CampaignTime emptySince;
+};
+
+void AmmoSavePools(char *scenario)
+{
+    if (not g_bAmmoPools)
+        return;
+
+    std::vector<AmmoSaveRec> recs;
+    VuListIterator uit(AllUnitList);
+
+    for (VuEntity *e = uit.GetFirst(); e; e = uit.GetNext())
+    {
+        if (GetEntityClass(e) not_eq CLASS_UNIT)
+            continue;
+
+        Unit u = (Unit)e;
+        const int id = u->GetCampID();
+
+        if (not u->IsBattalion() or id < 0 or id >= MAX_CAMP_ENTITIES)
+            continue;
+
+        if (gAmmoDef[id][0] <= 0.0F and gAmmoDef[id][1] <= 0.0F and not gAmmoEmptySince[id])
+            continue;
+
+        AmmoSaveRec r;
+        memset(&r, 0, sizeof(r));
+        r.id = u->Id();
+        r.def[0] = gAmmoDef[id][0];
+        r.def[1] = gAmmoDef[id][1];
+        r.emptySince = gAmmoEmptySince[id];
+        recs.push_back(r);
+    }
+
+    FILE *fp = OpenCampFile(scenario, "amo", "wb");
+
+    if (not fp)
+        return;
+
+    const int magic = AMMO_SAVE_MAGIC, count = (int)recs.size(), recSize = (int)sizeof(AmmoSaveRec);
+    fwrite(&magic, sizeof magic, 1, fp);
+    fwrite(&recSize, sizeof recSize, 1, fp);
+    fwrite(&count, sizeof count, 1, fp);
+
+    if (count)
+        fwrite(recs.data(), sizeof(AmmoSaveRec), count, fp);
+
+    CloseCampFile(fp);
+}
+
+// After the units load. A save without the record (older, or made with pools off) leaves every pool full.
+int AmmoLoadPools(char *scenario)
+{
+    CampaignData cd = ReadCampFile(scenario, "amo");
+
+    if (cd.dataSize <= 0 or not cd.data)
+        return 0;
+
+    const char *p = cd.data;
+    const long size = cd.dataSize - 1; // ReadCampFile adds a terminating byte
+    int magic = 0, recSize = 0, count = 0, applied = 0;
+
+    if (size >= 3 * (long)sizeof(int))
+    {
+        memcpy(&magic, p, sizeof magic);
+        memcpy(&recSize, p + 4, sizeof recSize);
+        memcpy(&count, p + 8, sizeof count);
+    }
+
+    if (magic == AMMO_SAVE_MAGIC and recSize == (int)sizeof(AmmoSaveRec) and count >= 0 and
+        12 + (long)count * recSize <= size)
+    {
+        const AmmoSaveRec *recs = (const AmmoSaveRec *)(p + 12);
+        VuListIterator uit(AllUnitList);
+
+        for (VuEntity *e = uit.GetFirst(); e; e = uit.GetNext())
+        {
+            if (GetEntityClass(e) not_eq CLASS_UNIT)
+                continue;
+
+            Unit u = (Unit)e;
+            const int id = u->GetCampID();
+
+            if (not u->IsBattalion() or id < 0 or id >= MAX_CAMP_ENTITIES)
+                continue;
+
+            for (int i = 0; i < count; i++)
+            {
+                AmmoSaveRec r;
+                memcpy(&r, recs + i, sizeof r);
+
+                if (r.id == u->Id())
+                {
+                    gAmmoDef[id][0] = (r.def[0] < 0.0F ? 0.0F : r.def[0] > 100.0F ? 100.0F : r.def[0]);
+                    gAmmoDef[id][1] = (r.def[1] < 0.0F ? 0.0F : r.def[1] > 100.0F ? 100.0F : r.def[1]);
+                    gAmmoEmptySince[id] = r.emptySince;
+                    applied++;
+                    break;
+                }
+            }
+        }
+    }
+
+    delete[] cd.data;
+    return applied;
 }
 
 int BattalionClass::GetUnitSupplyNeed(int have)
