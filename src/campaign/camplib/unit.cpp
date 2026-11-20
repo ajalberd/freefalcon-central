@@ -588,10 +588,29 @@ void UnitClass::BroadcastUnitMessage(VU_ID id, short msg, short d1, short d2,
 // update remote copies of this entity, call the mission evaluation/event storage routines,
 // and add any craters we require.
 int gLossDiag[NUM_TEAMS][10] = {{0}};
+
+// campsim replay (viewer "fights" layer): fire on surface units, summed per hour by 4 km cell of the target, kind and shooting
+// team. kind: 0 artillery, 1 ground direct fire, 2 air, 3 naval/other. Key packs cell x, cell y, kind, team. Read and cleared by
+// campsim's TimelineFrame; the game never reads it.
+#include <map>
+struct FightCell { int shots, losses; long sx, sy, n; };
+std::map<long, FightCell> gFightCells;
+bool g_bFightLog = false;
 // campsim: the same for battalions of an allied country folded into the team (China, Russia in DPRK): [team][0 flight, 1 artillery, 2 other ground, 3 other]
 int gLossAllied[NUM_TEAMS][4] = {{0}};
 // campsim: aircraft lost to ground fire, by the shooter's y in 50-cell bands: [team][band][0 any ground shooter, 1 air defence battalion]
 int gAirLossDepth[NUM_TEAMS][20][2] = {{{0}}};
+// campsim AIRGNDLOSS: breakdown of aircraft lost to ground/naval fire (zero behaviour change)
+int g_nWeaponMaxAlt = 0; // cfg WeaponMaxAlt (default 0/stock): 1 = enforce WCD MaxAlt against all airborne flights; 2 = same except ARO_GA ground-attack flights (CAS/BAI/SAD/INT) dive into AAA/MANPADS envelope
+bool g_bUnitLogicFixes = false; // cfg UnitLogicFixes (default off/stock): dead slots don't fire, reset Battalion ChooseTactic globals, DetectVs IsUnit guard, engineer bridge GetType, ship/flight waypoint arrival
+bool g_bAirDetectFixes = false; // cfg AirDetectFixes (default off/stock): CanDetect !IsEmitting returns 0, SamMapData alliance check, RequestIntercept arg order, CollectWeapons max_salvos loop fix
+float gCombatTargetAltFt = -1.0F; // set by DoCombat around CollectWeapons when g_bWeaponMaxAlt is on
+int gAirGndByMt[NUM_TEAMS][8] = {{0}};
+int gAirGndByMis[NUM_TEAMS][64] = {{0}};
+int gAirGndByRole[NUM_TEAMS][8] = {{0}}; // 0=SAM, 1=AAA, 2=Attack, 3=Defend/Recon/Support, 4=Artillery, 5=Ship, 6=Other
+int gAirGndByWeap[NUM_TEAMS][2048][7] = {{{0}}}; // [0]=kills, [1]=kills_hc1, [2]=volleys, [3]=hc_sum_kills, [4]=rng_sum_kills, [5]=kills_above_maxalt, [6]=alt_kft_sum_kills
+int gAirGndByAc[NUM_TEAMS][4096] = {{0}};
+int gAudit2D[16] = {0}; // campsim AUDIT2D counters (zero behaviour change)
 // campsim: the first campaign minute a Chinese (country 5) battalion fired on a unit of another team, and how many such volleys at the
 // Blue teams (US, ROK, Japan): time to first combat for China
 int gPrcFirstFireMin = 0, gPrcFirstFireBlueMin = 0, gPrcFireBlue = 0, gPrcFirstFireBlueGndMin = 0;
@@ -702,11 +721,13 @@ int UnitClass::ApplyDamage(FalconCampWeaponsFire* cwfm, uchar bonusToHit)
         if ((WeaponDataTable[cwfm->dataBlock.weapon[i]].GuidanceFlags bitand
              WEAP_ANTIRADATION)) // and IsEmitting()) Leonr Change for HARMS
         {
+            if (not IsEmitting()) gAudit2D[6]++;
             cwfm->dataBlock.dPilotId = class_data->RadarVehicle;
             hc += 90; // KCK: Hackish - add a bonus if they kept their radar on.
         }
 
         hc = FloatToInt32(bonus * hc);
+        if (IsFlight() and not shooter->IsFlight() and hc >= 100) gAudit2D[5]++;
 
         // COMMENTED OUT BY S.G. NO MORE STUPID HACK
         // Commented back in by JB 010224 -- Caused high attrition rates
@@ -736,6 +757,7 @@ int UnitClass::ApplyDamage(FalconCampWeaponsFire* cwfm, uchar bonusToHit)
 
         flags = GetWeaponFlags(cwfm->dataBlock.weapon[i]);
         shot = 0;
+        int wBefore = currentLosses;
 
         while (cwfm->dataBlock.shots[i] - shot > 0)
         {
@@ -755,6 +777,27 @@ int UnitClass::ApplyDamage(FalconCampWeaponsFire* cwfm, uchar bonusToHit)
 
             shot += 1 + (rand() % (currentLosses +
                                    1)); // Random stray shots - let's be nice
+        }
+
+        // campsim AIRGNDLOSS: per-weapon breakdown of ground/naval fire on flights
+        if (IsFlight() and not shooter->IsFlight())
+        {
+            int t = GetTeam(), wid = cwfm->dataBlock.weapon[i], wLoss = currentLosses - wBefore;
+            if (t >= 0 and t < NUM_TEAMS and wid >= 0 and wid < 2048)
+            {
+                gAirGndByWeap[t][wid][2]++;
+                if (wLoss > 0)
+                {
+                    float diffZ = shooter->ZPos() - ZPos(); // positive when target is above shooter (Z is negative up)
+                    float maxAlt = (float)WeaponDataTable[wid].MaxAlt * 1000.0f;
+                    gAirGndByWeap[t][wid][0] += wLoss;
+                    if (hc <= 1) gAirGndByWeap[t][wid][1] += wLoss;
+                    gAirGndByWeap[t][wid][3] += hc * wLoss;
+                    gAirGndByWeap[t][wid][4] += range * wLoss;
+                    if (maxAlt > 0.0f and diffZ > maxAlt) gAirGndByWeap[t][wid][5] += wLoss;
+                    gAirGndByWeap[t][wid][6] += (int)(diffZ / 100.0f) * wLoss; // hundreds of ft
+                }
+            }
         }
     }
 
@@ -786,6 +829,18 @@ int UnitClass::ApplyDamage(FalconCampWeaponsFire* cwfm, uchar bonusToHit)
 
         if (k >= 0 and t >= 0 and t < NUM_TEAMS)
             gLossDiag[t][k] += currentLosses;
+
+        // replay fights layer: surface targets only (k 0-3 battalions, 6-7 ships)
+        if (g_bFightLog and totalShots > 0 and (k <= 3 or k >= 6) and k >= 0)
+        {
+            const int kind = k <= 3 ? k : (k == 6 ? 2 : 3);
+            GridIndex txx, tyy, sxx, syy;
+            GetLocation(&txx, &tyy);
+            shooter->GetLocation(&sxx, &syy);
+            const long key = ((long)(txx / 4) << 20) | ((long)(tyy / 4) << 8) | (kind << 4) | (shooter->GetTeam() & 15);
+            FightCell &fc = gFightCells[key];
+            fc.shots += totalShots, fc.losses += currentLosses, fc.sx += sxx, fc.sy += syy, fc.n++;
+        }
 
         if (IsBattalion() and k >= 0 and k <= 3 and t >= 0 and t < NUM_TEAMS and GetCountry() not_eq t)
         {
@@ -835,6 +890,28 @@ int UnitClass::ApplyDamage(FalconCampWeaponsFire* cwfm, uchar bonusToHit)
         // 8 flight<-ship (a subset of 5): what ship air defence shoots down
         if (IsFlight() and shooter->IsTaskForce() and t >= 0 and t < NUM_TEAMS)
             gLossDiag[t][8] += currentLosses;
+
+        // campsim AIRGNDLOSS: mission, MoveType, shooter role, and aircraft type
+        if (IsFlight() and not shooter->IsFlight() and currentLosses > 0 and t >= 0 and t < NUM_TEAMS)
+        {
+            if (mt >= 0 and mt < 8) gAirGndByMt[t][mt] += currentLosses;
+            int mis = GetUnitMission();
+            if (mis >= 0 and mis < 64) gAirGndByMis[t][mis] += currentLosses;
+            int ac = GetVehicleID(0);
+            if (ac >= 0 and ac < 4096) gAirGndByAc[t][ac] += currentLosses;
+            int rk = 6;
+            if (shooter->IsTaskForce()) rk = 5;
+            else if (shooter->IsBattalion())
+            {
+                int nr = shooter->GetUnitNormalRole();
+                if (nr == GRO_AIRDEFENSE)
+                    rk = (shooter->GetAproxWeaponRange(LowAir) > 10) ? 0 : 1;
+                else if (nr == GRO_FIRESUPPORT) rk = 4;
+                else if (nr == GRO_ATTACK) rk = 2;
+                else rk = 3;
+            }
+            gAirGndByRole[t][rk] += currentLosses;
+        }
     }
 
 #ifdef KEEP_STATISTICS
@@ -2600,6 +2677,21 @@ int UnitClass::ChangeUnitLocation(CampaignHeading h)
         if (h == Here or nomove)
         {
             SetLocation(x, y);
+
+            // SupplyChargeFix (off = stock): the step was refused (blocked, or no path), so it is not a move. Stock left the
+            // counter advanced, and a battalion pays supply per 21 counts (battalio.cpp): DPRK's manoeuvre battalions had
+            // 85-92% of their step attempts refused and paid for them (campsim SUPACCT).
+            extern bool g_bSupplyChargeFix;
+
+            if (g_bSupplyChargeFix and IsBattalion() and GetUnitMoved() > 0)
+                SetUnitMoved(GetUnitMoved() - 1);
+
+            // campsim SUPACCT: a refused step still advanced the move counter that charges supply
+            extern float gSupAcct[][7];
+
+            if (IsBattalion() and GetCampID() >= 0 and GetCampID() < MAX_CAMP_ENTITIES)
+                gSupAcct[GetCampID()][6] += 1.0F;
+
             return -1;
         }
 
@@ -3836,6 +3928,9 @@ int UnitClass::GetWeaponRange(
 
     for (i = 0; i < VEHICLE_GROUPS_PER_UNIT; i++)
     {
+        if (g_bUnitLogicFixes and GetNumVehicles(i) <= 0)
+            continue;
+
         rng = GetVehicleRange(
             i, mt,
             target); // 2002-03-08 MODIFIED BY S.G. Added target which is passed to GetVehicleRamge
@@ -4265,6 +4360,13 @@ int UnitClass::CanDetect(FalconEntity* ent)
                         }
                     }
                 }
+            }
+            else
+            {
+                gAudit2D[3]++;
+                if (Moving()) gAudit2D[4]++;
+                if (g_bAirDetectFixes)
+                    return 0;
             }
         }
 
@@ -5075,6 +5177,11 @@ extern float gAmmoFired[][2];
 // campsim readout (ARTFIRE): per team, fire-support battalions only: [0] CollectWeapons calls, [1] vehicle groups whose best
 // weapon is a 75 mm+ gun, [2] best weapon something else, [3] no weapon at that range, [4] sum of firing distance (km)
 int gArtDiag[8][5] = {{0}};
+// campsim readout (FIRECOST): per battalion since the start: [0] salvos at ground/sea targets, [1] salvos at aircraft,
+// [2] rounds fired (after the supply scaling), [3] lbs fired (weapon data Weight), [4] supply % charged for firing
+float gFireAcct[MAX_CAMP_ENTITIES][16]; // [12] picks with some ground enemy in weapon range, [13] ... but the pick was not in range, [14] sum of km to the nearest enemy unit in the search, [15] picks that saw one; // [5] DoCombat calls, [6] ... engaged with a ground target, [7] ... that ran ::DoCombat on it;
+// ChooseTarget picks with a ground target: [8] picks, [9] that target in weapon range, [10] in range but the Combat flag then cleared by
+// an air target, [11] sum of km to it
 void AmmoNoteState(UnitClass *u);
 int AmmoPoolOf(int wid);
 float AmmoPoolRounds(UnitClass *u, int p);
@@ -5108,9 +5215,12 @@ int UnitClass::CollectWeapons(uchar* dam, MoveType m, short w[], uchar wc[],
         gArtDiag[GetTeam() % 8][0]++, gArtDiag[GetTeam() % 8][4] += dist;
 
     for (i = 0; i < mv and class_data->VehicleType[i] and
-                cw < MAX_TYPES_PER_CAMP_FIRE_MESSAGE and wc[0] < max_salvos;
+                cw < MAX_TYPES_PER_CAMP_FIRE_MESSAGE and (g_bAirDetectFixes or wc[0] < max_salvos);
          i++)
     {
+        if (g_bUnitLogicFixes and GetNumVehicles(i) <= 0)
+            continue;
+
         bw = GetBestVehicleWeapon(i, dam, m, dist, &j);
 
         if (artDiag and GetNumVehicles(i) > 0)
@@ -5126,6 +5236,8 @@ int UnitClass::CollectWeapons(uchar* dam, MoveType m, short w[], uchar wc[],
 
         if (bw > 0 and CanShootWeapon(bw))
         {
+            if (GetNumVehicles(i) == 0) gAudit2D[0]++;
+            if (GetNumVehicles(i) * GetWeaponFireRate(bw) > 255) gAudit2D[2]++;
             for (j = 0, gotit = 0; j < cw and not gotit; j++)
             {
                 if (w[j] == bw)
@@ -5158,6 +5270,9 @@ int UnitClass::CollectWeapons(uchar* dam, MoveType m, short w[], uchar wc[],
                 total += vc->Weapons[j];
         }
     }
+
+    if (MOVE_AIR(m) and not IsFlight() and wc[0] >= max_salvos and i < mv and class_data->VehicleType[i])
+        gAudit2D[1]++;
 
     if (not total)
         return 0;
@@ -5229,6 +5344,21 @@ int UnitClass::CollectWeapons(uchar* dam, MoveType m, short w[], uchar wc[],
         // sxattackuse=M (campsim research, off = 0): a battalion on capture orders uses M times as much
         const int mult = g_nSupplyUseMult * (GetTeam() == g_nSupplyUseTeam ? g_nSupplyUseTeamMult : 1) * ((g_nSxAttackUse > 1 and GetUnitOrders() == GORD_CAPTURE) ? g_nSxAttackUse : 1);
         sup = GetUnitSupply() - (GetUnitSupply() - sup) * mult;
+
+        // SupplyChargeFix (off = stock): the cost above is integer, supply x shots / total listed ammunition. For a unit with a
+        // big listed load (a gun battalion: ~2600 rounds) a salvo of ~12 rounds to 0, so artillery never paid for firing
+        // (campsim SUPACCT: 0.0 a day). Keep the fraction and carry it to the next salvo.
+        extern bool g_bSupplyChargeFix;
+        static float sFireCarry[MAX_CAMP_ENTITIES];
+        const int id = GetCampID();
+
+        if (g_bSupplyChargeFix and id >= 0 and id < MAX_CAMP_ENTITIES)
+        {
+            const float cost = (float)GetUnitSupply() * (float)shot / (float)total * (float)mult + sFireCarry[id];
+            const int whole = (int)cost;
+            sFireCarry[id] = cost - (float)whole;
+            sup = GetUnitSupply() - whole;
+        }
     }
 
     if (sup < 0)
@@ -5240,6 +5370,18 @@ int UnitClass::CollectWeapons(uchar* dam, MoveType m, short w[], uchar wc[],
         extern int gSupplyUse[8][4];
         extern float gSupplyUseGround[]; // supply.cpp, g_bSupplySplitShares
         gSupplyUse[GetTeam() % 8][MOVE_AIR(m) ? 1 : 2] += GetUnitSupply() - sup;
+        extern float gSupAcct[][7];
+
+        if (GetCampID() >= 0 and GetCampID() < MAX_CAMP_ENTITIES)
+        {
+            gSupAcct[GetCampID()][2] += (float)(GetUnitSupply() - sup);
+            float *fa = gFireAcct[GetCampID()];
+            fa[MOVE_AIR(m) ? 1 : 0] += 1.0F;
+            fa[4] += (float)(GetUnitSupply() - sup);
+
+            for (i = 0; i < cw; i++)
+                fa[2] += wc[i], fa[3] += (float)wc[i] * WeaponDataTable[w[i]].Weight;
+        }
         gSupplyUseGround[GetTeam() % NUM_TEAMS] += (float)(GetUnitSupply() - sup) * GetTotalVehicles() / 100.0F;
     }
 
@@ -5608,6 +5750,10 @@ int UnitClass::GetBestVehicleWeapon(int slot, uchar* dam, MoveType mt,
 
             if (w and ws)
         {
+            if (gCombatTargetAltFt >= 0.0F and MOVE_AIR(mt) and WeaponDataTable[w].MaxAlt > 0 and
+                gCombatTargetAltFt > (float)WeaponDataTable[w].MaxAlt * 1000.0F)
+                continue;
+
             str = GetWeaponScore(w, dam, mt, range);
 
             if (str > bs)

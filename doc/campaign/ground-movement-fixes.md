@@ -1,5 +1,7 @@
 # Falcon 4 campaign ground-movement fixes (FreeFalcon, for porting to BMS)
 
+Later findings (artillery, combat, contact, ground tasking, measured with and without air) are in `GROUND-WAR-FINDINGS-FOR-BMS.md`.
+
 These six come from the original Falcon 4 campaign code, which BMS shares, so the function names should carry over. BMS may already
 have fixed some of them, so each one says how to check first.
 

@@ -2294,6 +2294,7 @@ enum
     MID_CAMP_LAYER_SUPPLY = 86149,
     MID_CAMP_LAYER_PROD = 86150,
     MID_CAMP_LAYER_DAMAGE = 86152,
+    MID_CAMP_LAYER_HUBS = 86181,
     MID_CAMP_LAYER_GROUP = 86151,
     // Artscout - 2026: the FLOT is a TOGGLE, deliberately outside the layer radio group --
     // the front line is a bearing you want kept while you look at something else, not an

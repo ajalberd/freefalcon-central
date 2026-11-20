@@ -288,6 +288,22 @@ int GroundUnitClass::DetectOnMove(void)
             if (nomove)
                 return -1;
 
+            // SupportNoCapture (cfg, campsim supnocap=1, off = stock): artillery and air-defence battalions do not take ground. Stock
+            // flips an objective to any unit that steps into its cell; with guns and air defence following the front they retook
+            // towns behind it (campsim: AdFollowFront raised the North's captures by 34%, mostly in passing, and Blue's win came 21 h
+            // later; DPRK guns sat on Kaesong capturing it).
+            {
+                extern bool g_bSupportNoCapture;
+
+                if (capture and g_bSupportNoCapture and IsBattalion() and
+                    (GetUnitNormalRole() == GRO_FIRESUPPORT or GetUnitNormalRole() == GRO_AIRDEFENSE))
+                {
+                    extern int gSupNoCap[NUM_TEAMS];
+                    gSupNoCap[GetTeam() % NUM_TEAMS]++;
+                    capture = 0;
+                }
+            }
+
             if (capture)
             {
                 Team oldTeam = o->GetTeam();
@@ -396,6 +412,15 @@ int GroundUnitClass::DetectOnMove(void)
 }
 // 2000-11-17 THIS FUNCTION WAS BROUGHT BACK TO ITS ORIGINAL STATE. THE CODE I ADDED WAS WORKING AS EXPECTED.
 
+int g_nTargetInRange = 0;   // TargetInRange (campsim tgtrange=1, cfg "TargetInRange"): see ChooseTarget
+int gTgtSwitch[8] = {0};    // campsim: picks switched to an enemy in weapon range, per team
+int g_nZoc = 0;             // ZoneOfControl (campsim zoc=1, cfg "ZoneOfControl"): see ChooseTarget
+int gZocStops[8] = {0};     // campsim ZOC readout: steps stopped by a zone of control, per team
+int gZocWhy[8][2] = {{0}};  // ... [0] only the enemy could shoot us, [1] we could shoot it
+float gZocKm[8][2] = {{0}}; // ... sum of km to the nearest enemy that stopped us
+int gZocRetarget[8] = {0};  // zoc=2: stops that switched the target to the enemy that stopped us
+int Detected(Unit u, FalconEntity *e, float *range);
+
 int GroundUnitClass::ChooseTarget(void)
 {
     FalconEntity *artTarget, *react_against = NULL, *air_react_against = NULL;
@@ -404,6 +429,16 @@ int GroundUnitClass::ChooseTarget(void)
     int react, best_reaction = 1, best_air_react = 1, combat, retval = 0,
                pass = 0, spot = 0, estr = 0, capture = 0, nomove = 0;
     int search_dist;
+    int groundCombat = 0, anyInRange = 0; // campsim FIRECOST
+    float nearestEnemy = 9999.0F;
+    int zocHit = 0, zocDet = 0, zocWe = 0;
+    CampEntity inEnt = NULL; // TargetInRange: the best ground enemy we can shoot
+    int inReact = 0;
+    float inD = 9999.0F;
+    float zocKm = 0.0F;
+    CampEntity zocEnt = NULL;
+    const bool zocMover = g_nZoc and IsBattalion() and not Broken() and not Retreating() and
+                          GetUnitNormalRole() not_eq GRO_FIRESUPPORT and GetUnitNormalRole() not_eq GRO_AIRDEFENSE;
     Team who;
 
     if (IsChecked())
@@ -447,7 +482,44 @@ int GroundUnitClass::ChooseTarget(void)
         if (GetRoE(who, e->GetTeam(), ROE_GROUND_FIRE) == ROE_ALLOWED)
         {
             combat = 0;
+            const int nomoveWas = nomove;
             react = DetectVs(e, &d, &combat, &spot, &capture, &nomove, &estr);
+
+            // campsim SAMEHEX: a step blocked by an enemy battalion in the same cell, by the blocker's role
+            if (nomove and not nomoveWas and e->IsBattalion())
+            {
+                extern int gSameHex[NUM_TEAMS][3];
+                const int r = ((Unit)e)->GetUnitNormalRole();
+                gSameHex[GetTeam() % NUM_TEAMS][r == GRO_AIRDEFENSE ? 0 : r == GRO_FIRESUPPORT ? 1 : 2]++;
+            }
+            zocDet = g_nZoc and zocMover and not e->IsFlight() ? Detected(this, e, &d) : 0;
+
+            if (not e->IsFlight() and e->IsUnit())
+            {
+                if (combat)
+                    anyInRange = 1;
+
+                if (combat and react > 0 and (react > inReact or (react == inReact and d < inD)))
+                    inEnt = e, inReact = react, inD = d;
+
+                // ZoneOfControl (zoc=1, off = stock): a battalion on the move that is in contact with an enemy battalion -- either can
+                // shoot the other -- stops and fights instead of walking past (stock stops only for an enemy in the same 1 km cell).
+                // The mover is exempt when it is fire support, air defence, broken or retreating; an enemy that is fire support, air
+                // defence or broken exerts no zone, so long-range guns do not pin everything.
+                if (g_nZoc and zocMover and e->IsBattalion() and e->OnGround() and not((Unit)e)->Broken() and
+                    ((Unit)e)->GetUnitNormalRole() not_eq GRO_FIRESUPPORT and ((Unit)e)->GetUnitNormalRole() not_eq GRO_AIRDEFENSE and
+                    GetRoE(who, e->GetTeam(), ROE_GROUND_FIRE) == ROE_ALLOWED and
+                    (combat or (g_nZoc == 1 and (zocDet bitand FRIENDLY_IN_RANGE))))
+                {
+                    if (not zocHit or d < zocKm)
+                        zocKm = d, zocWe = combat ? 1 : 0, zocEnt = combat ? e : zocEnt;
+
+                    zocHit = 1;
+                }
+
+                if (d < nearestEnemy)
+                    nearestEnemy = d;
+            }
 
             if (not e->IsFlight() and react >= best_reaction and
                 d < react_distance)
@@ -456,6 +528,7 @@ int GroundUnitClass::ChooseTarget(void)
                 best_reaction = react;
                 react_distance = d;
                 react_against = e;
+                groundCombat = combat;
                 SetEngaged(1);
                 SetCombat(combat);
             }
@@ -524,7 +597,33 @@ int GroundUnitClass::ChooseTarget(void)
         e = (CampEntity)detit.GetNext();
     }
 
+    // TargetInRange (tgtrange=1, off = stock): stock keeps the enemy with the highest reaction score and only then the nearest, so a
+    // battalion in the same cell as an enemy often picks a higher-scoring one 30 km away and never fights the one beside it (campsim
+    // CLOSEPAIR: enemy pairs within 2 km target each other ~10% of the time). With the switch, an enemy within weapon range wins.
+    if (g_nTargetInRange and inEnt and react_against not_eq inEnt)
+    {
+        react_against = inEnt;
+        react_distance = inD;
+        groundCombat = 1;
+        SetEngaged(1);
+        SetCombat(1);
+        gTgtSwitch[GetTeam() % 8]++;
+    }
+
     SetOdds((GetTotalVehicles() * 10) / (estr + 10));
+
+    // campsim FIRECOST: how often the ground target picked is in weapon range, and how often an air target then clears the flag
+    if (react_against and IsBattalion() and GetCampID() >= 0 and GetCampID() < MAX_CAMP_ENTITIES)
+    {
+        extern float gFireAcct[][16];
+        float *fa = gFireAcct[GetCampID()];
+        fa[8] += 1.0F, fa[9] += groundCombat ? 1.0F : 0.0F, fa[10] += (groundCombat and not Combat()) ? 1.0F : 0.0F;
+        fa[11] += react_distance;
+        fa[12] += anyInRange ? 1.0F : 0.0F, fa[13] += (anyInRange and not groundCombat) ? 1.0F : 0.0F;
+
+        if (nearestEnemy < 9000.0F)
+            fa[14] += nearestEnemy, fa[15] += 1.0F;
+    }
 
     /* This is outdated by the check vs deaggregated flights above
     // Check vs all players if we're an airdefense thingy, capible of at least some range
@@ -590,6 +689,24 @@ int GroundUnitClass::ChooseTarget(void)
         SetEngaged(1);
         SetCombat(1);
         return -1; // We want to sit here and shoot until we can't any longer
+    }
+
+    // zoc=2: stop only for an enemy we can shoot, and shoot the one that stopped us (zoc=1 also stopped for an enemy that could only
+    // shoot us, and left the unit's pick -- often a farther, out-of-range unit -- as its target, so it stopped without firing)
+    if (g_nZoc >= 2 and zocHit and Moving() and zocEnt and react_against not_eq zocEnt)
+    {
+        SetTarget(zocEnt);
+        SetTargeted(0);
+        SetEngaged(1);
+        SetCombat(1);
+        gZocRetarget[GetTeam() % 8]++;
+    }
+
+    if (zocHit and Moving())
+    {
+        gZocStops[GetTeam() % 8]++;
+        gZocWhy[GetTeam() % 8][zocWe]++, gZocKm[GetTeam() % 8][zocWe] += zocKm;
+        nomove = 1;
     }
 
     if (nomove)
@@ -770,7 +887,10 @@ int GroundUnitClass::DetectVs(CampEntity e, float *d, int *combat, int *spot,
         }
     }
 
-    if (det bitand FRIENDLY_IN_RANGE and ((Unit)e)->GetTargetID() == Id())
+    extern bool g_bUnitLogicFixes;
+    if (det bitand FRIENDLY_IN_RANGE and not e->IsUnit() and not g_bUnitLogicFixes)
+    { extern int gAudit2D[16]; gAudit2D[10]++; }
+    if (det bitand FRIENDLY_IN_RANGE and (not g_bUnitLogicFixes or e->IsUnit()) and ((Unit)e)->GetTargetID() == Id())
         *estr += ((Unit)e)->GetTotalVehicles();
 
     if (det bitand ENEMY_SAME_HEX)
@@ -814,7 +934,10 @@ int GroundUnitClass::DetectVs(CampEntity e, float *d, int *combat, int *spot, in
         *spot = 1;
     }
 
-    if (det bitand FRIENDLY_IN_RANGE and ((Unit)e)->GetTargetID() == Id())
+    extern bool g_bUnitLogicFixes;
+    if (det bitand FRIENDLY_IN_RANGE and not e->IsUnit() and not g_bUnitLogicFixes)
+    { extern int gAudit2D[16]; gAudit2D[10]++; }
+    if (det bitand FRIENDLY_IN_RANGE and (not g_bUnitLogicFixes or e->IsUnit()) and ((Unit)e)->GetTargetID() == Id())
         *estr += ((Unit)e)->GetTotalVehicles();
 
     if (det bitand ENEMY_SAME_HEX)
@@ -1247,6 +1370,20 @@ int BuildGroundWP(Unit u)
     }
 
     t = u->GetUnitObjective();
+
+    // ArtFollowFront: a gun following a friendly battalion has a destination far from its own objective (its old post in
+    // the rear). Routing to that objective left one straight 70-120 km waypoint the grid path cannot reach, and the gun
+    // sat "moving" for days (campsim save0 seed 4: guns 4374-4386, 0-2 km per 6 h). Route to the destination instead.
+    {
+        extern bool g_bArtFollowFront;
+        bool AdFollower(Unit u);
+        GridIndex ttx, tty;
+
+        if (t and u->IsBattalion() and not u->GetUnitParent() and u->TempDest() and
+            ((g_bArtFollowFront and u->GetUnitNormalRole() == GRO_FIRESUPPORT) or AdFollower(u)) and
+            (t->GetLocation(&ttx, &tty), Distance(tx, ty, ttx, tty) > 10.0F))
+            t = NULL;
+    }
 
     if (not t)
         t = FindNearestObjective(tx, ty, NULL);
@@ -1743,6 +1880,103 @@ int GetActionFromOrders(int orders)
     }
 }
 
+// ArtFollowFront (off = stock). The stock game moves an artillery battalion to within its range of the objective its
+// brigade's leading element is attacking or holding (PositionToSupportUnit, tactic "support unit"). Both need a brigade.
+// Vanilla 4.0's Korea had 114 brigades and put 140 of its 160 fire-support battalions in them; FF6's Korea has no brigades
+// at all, so that code never runs and the guns only ever go to the map's fixed artillery sites, which the front leaves
+// behind (campsim save0: ROK's guns a mean 70-88 km from the front by hours 72-120, 1-3 of ~30 within their reach).
+// With the switch, a battalion without a brigade supports the nearest friendly battalion that is fighting at the front --
+// the same rule, with "nearest friendly in the fight" standing in for "same brigade" -- and stands within half its reach
+// of that battalion (not of an objective: objectives can sit well behind the contact line). Nothing map-specific.
+// Measured on the way (campsim save0, seed 4): following the objective of any attacker/defender sent rear guns to rear
+// garrisons 100-140 km back; following objectives within 20 km of the front still parked guns 26-42 km from it.
+// gArtFollowDiag (campsim ARTFOLLOW), per team: [0] a unit to follow was found, [1] none
+int gArtFollowDiag[8][4] = {{0}}; // [2] fell back to the GTM post (battalio.cpp), [3] km the destination moved doing so
+
+// A friendly manoeuvre battalion within 20 km of the front that is in a ground fight or attacking
+// AdFollowFront (cfg "AdFollowFront", campsim adfollow=KM, 0 = stock): a mobile air-defence battalion whose air reach is at most KM
+// (short-range guns and missiles that travel with the troops; long-range SAMs stay on their sites) follows the front like ArtFollowFront's
+// guns, standing a few km behind the nearest friendly battalion that is fighting or attacking. Stock air defence only ever takes posts on
+// SAM-site objectives (GTM IsValidObjective, scored by priority alone, kept forever): Blue's 76 AAA battalions sat a median 186-256 km from
+// the front, none within 20 km after day 2.
+int g_nAdFollowFront = 0;
+bool g_bSupportNoCapture = false; // see DetectOnMove
+int gSupNoCap[NUM_TEAMS] = {0};   // campsim: captures refused to artillery / air defence
+int gSameHex[NUM_TEAMS][3] = {{0}}; // campsim SAMEHEX: steps blocked by an enemy battalion in the cell: [0] air defence, [1] artillery, [2] other
+
+bool AdFollower(Unit u)
+{
+    return g_nAdFollowFront > 0 and u and u->IsBattalion() and u->GetUnitNormalRole() == GRO_AIRDEFENSE and not u->GetUnitParent() and
+           u->GetMovementType() != NoMove and u->GetAproxWeaponRange(LowAir) <= g_nAdFollowFront;
+}
+
+static bool ArtFollowable(Unit u, int team)
+{
+    if (not u or u->GetTeam() != team or not u->IsBattalion() or u->IsDead() or u->GetDomain() != DOMAIN_LAND)
+        return false;
+
+    const int role = u->GetUnitNormalRole();
+
+    if (role == GRO_FIRESUPPORT or role == GRO_AIRDEFENSE)
+        return false;
+
+    FalconEntity *t = u->GetTarget();
+    const bool fighting = u->Engaged() and t and t->OnGround();
+
+    if (not fighting and u->GetUnitOrders() != GORD_CAPTURE)
+        return false;
+
+    GridIndex ux, uy;
+    u->GetLocation(&ux, &uy);
+    return DistanceToFront(ux, uy) <= 20.0F;
+}
+
+// Which battalion each gun follows (by campaign slot): kept while it stays in the fight, so a gun does not chase whichever
+// unit happens to be nearest this tick (campsim save0 seed 4: guns covered 30-100 km per 6 h switching targets)
+static VU_ID gArtFollowing[MAX_CAMP_ENTITIES];
+
+Unit ArtFollowUnit(Battalion e)
+{
+    extern int g_nArtFollowKm;
+    const float maxd = g_nArtFollowKm > 0 ? (float)g_nArtFollowKm : FLT_MAX;
+    GridIndex x, y, ux, uy;
+    Unit best = NULL;
+    float bestd = maxd;
+    const int team = e->GetTeam();
+    const int slot = e->GetCampID();
+
+    if (slot >= 0 and slot < MAX_CAMP_ENTITIES and gArtFollowing[slot] not_eq FalconNullId)
+    {
+        Unit cur = FindUnit(gArtFollowing[slot]);
+
+        if (cur and cur not_eq e and ArtFollowable(cur, team))
+            return cur;
+    }
+
+    e->GetLocation(&x, &y);
+    VuListIterator it(AllUnitList);
+
+    for (Unit u = GetFirstUnit(&it); u; u = GetNextUnit(&it))
+    {
+        if (u == e or not ArtFollowable(u, team))
+            continue;
+
+        u->GetLocation(&ux, &uy);
+        const float d = Distance(x, y, ux, uy);
+
+        if (d < bestd)
+            bestd = d, best = u;
+    }
+
+    if (not best)
+        gArtFollowDiag[team % 8][1]++;
+
+    if (slot >= 0 and slot < MAX_CAMP_ENTITIES)
+        gArtFollowing[slot] = best ? best->Id() : FalconNullId;
+
+    return best;
+}
+
 // We want to provide support for a particular unit -
 // So we do what is necessary to get in range of it's objective
 int PositionToSupportUnit(Battalion e)
@@ -1755,23 +1989,51 @@ int PositionToSupportUnit(Battalion e)
     Brigade brigade;
     Unit me;
     Objective bo = NULL;
-
-    ShiAssert(e->GetUnitOrders() == GORD_SUPPORT);
+    Unit fu = NULL;
 
     // We need a minimal usefull range
     mt = NoMove;
     range = e->GetAproxWeaponRange(mt);
+    const bool adf = AdFollower(e); // AdFollowFront: air cover, not reach -- stand ~5 km behind the unit followed
 
-    if (range < 5)
+    if (range < 5 and not adf)
         return 0;
 
-    // Brigade elements only
+    int farTol = range - 2; // stock: stand within range - 2 of the objective
+
+    // Brigade elements only (ArtFollowFront: a battalion without a brigade follows the nearest friendly battalion in the fight)
     brigade = (Brigade)e->GetUnitParent();
 
-    if (not brigade)
-        return 0;
+    if (adf)
+    {
+        if (not (fu = ArtFollowUnit(e)))
+            return 0;
 
-    me = brigade->GetFirstUnitElement();
+        range = 10, farTol = 5;
+        me = NULL;
+    }
+    else if (not brigade)
+    {
+        extern bool g_bArtFollowFront;
+
+        if (not g_bArtFollowFront or not (fu = ArtFollowUnit(e)))
+            return 0;
+
+        // reach vs moving targets (the stock range is vs NoMove, which outranges it); half of it, so the enemy the
+        // battalion we follow is fighting is in reach too
+        const int tr = e->GetAproxWeaponRange(Tracked);
+
+        if (tr >= 5)
+            range = tr;
+
+        farTol = range / 2 > 3 ? range / 2 : 3;
+        me = NULL;
+    }
+    else
+    {
+        ShiAssert(e->GetUnitOrders() == GORD_SUPPORT);
+        me = brigade->GetFirstUnitElement();
+    }
 
     while (me)
     {
@@ -1785,15 +2047,58 @@ int PositionToSupportUnit(Battalion e)
         me = brigade->GetNextUnitElement();
     }
 
-    if (not bo)
+    if (not bo and not fu)
         return 0;
 
     // Check tolerance
     e->GetLocation(&ex, &ey);
-    bo->GetLocation(&mex, &mey);
+
+    if (fu)
+        fu->GetLocation(&mex, &mey);
+    else
+        bo->GetLocation(&mex, &mey);
+
     d = FloatToInt32(Distance(ex, ey, mex, mey));
 
-    if (d > range - 2)
+    // ArtFollowFront: the unit to follow can be 100+ km away, beyond what the grid path below finds. Aim at the point on the
+    // line to it, farTol short of it, and let the normal waypoint builder route the march (MoveUnit -> BuildGroundWP).
+    if (fu)
+    {
+        const int team = e->GetTeam() % 8;
+        gArtFollowDiag[team][0]++;
+
+        // Move only once the unit we follow is out of our reach, then close to half reach: a gun re-aimed at a point
+        // half its reach from a unit that moves every tick drove 270-300 km a day (campsim SUPACCT) for a front that
+        // moved about 25. A gun already moving keeps its march.
+        if (d > range - 2 or (d > farTol and e->Moving()))
+        {
+            const float k = (float)(d - farTol) / (float)d;
+            GridIndex tx = (GridIndex)(ex + FloatToInt32((mex - ex) * k)), ty = (GridIndex)(ey + FloatToInt32((mey - ey) * k));
+            const MoveType emt = e->GetMovementType();
+            int found = GetMovementCost(tx, ty, emt, PATH_ROADOK, Here) <= MAX_COST;
+
+            for (int r = 1; r <= 3 and not found; r++)
+                for (int iy = -r; iy <= r and not found; iy++)
+                    for (int ix = -r; ix <= r and not found; ix++)
+                        if ((abs(ix) == r or abs(iy) == r) and
+                            GetMovementCost((GridIndex)(tx + ix), (GridIndex)(ty + iy), emt, PATH_ROADOK, Here) <= MAX_COST)
+                            tx = (GridIndex)(tx + ix), ty = (GridIndex)(ty + iy), found = 1;
+
+            if (not found)
+            {
+                gArtFollowDiag[team][1]++;
+                return 0;
+            }
+
+            ex = tx, ey = ty;
+        }
+
+        e->SetUnitDestination(ex, ey);
+        e->SetTempDest(1);
+        return 1;
+    }
+
+    if (d > farTol)
     {
         // Get closer - Find a path from here to the objective
         ret = e->GetUnitGridPath(&path, ex, ey, mex, mey);
@@ -1825,7 +2130,7 @@ int PositionToSupportUnit(Battalion e)
         return 0;
 
     // Now determine our new location
-    while (i < path.GetLength() and (d < 2 or d > range - 2))
+    while (i < path.GetLength() and (d < 2 or d > farTol))
     {
         h = path.GetDirection(i);
         ex += dx[h];
@@ -2255,13 +2560,23 @@ int RequestCAS(int team, Unit target)
 
 // Request either CAS or artillery (or possibly both)
 // Return 1 if we found something, 0 otherwise
+// campsim readout (ARTCALL), per team of the battalion asking: [0] RequestSupport calls, [1] an artillery battalion was sent,
+// [2] no fire-support battalion of the team within the search radius, [3] some within it but none could reach, [4] CAS requested
+int gArtReqOut[8][5] = {{0}};
+// campsim readout (ARTREACH), per team, calls that found no gun able to reach: [0] calls, nearest gun [1] <10 km [2] 10-20 [3] 20-40
+// [4] >40, [5] nearest gun within its own range vs that target type but hit chance 0, [6] sum km to nearest gun, [7] sum of its range,
+// [8] nearest gun engaged (busy), [9] target moving
+int gArtReach[8][10] = {{0}};
+
 int RequestSupport(Unit req, Unit target)
 {
     VuGridIterator *myit;
     Unit u, art = NULL;
     GridIndex tx, ty, x, y;
-    Int32 score, best = 9999, d, foundcas = 0, team = req->GetTeam();
+    Int32 score, best = 9999, d, foundcas = 0, team = req->GetTeam(), artNear = 0;
     MoveType mt;
+    Unit nearGun = NULL;
+    int nearD = 9999;
 
     if (not target)
         return NULL;
@@ -2316,6 +2631,10 @@ int RequestSupport(Unit req, Unit target)
         {
             u->GetLocation(&x, &y);
             d = FloatToInt32(Distance(x, y, tx, ty));
+            artNear = 1;
+
+            if (d < nearD)
+                nearD = d, nearGun = u;
 
             if (u->GetAproxHitChance(mt, d))
             {
@@ -2348,6 +2667,20 @@ int RequestSupport(Unit req, Unit target)
                              0);
         gArtSupDiag[team % 8]++;
     }
+
+    gArtReqOut[team % 8][0]++;
+    gArtReqOut[team % 8][art ? 1 : artNear ? 3 : 2]++;
+
+    if (not art and nearGun)
+    {
+        int *r = gArtReach[team % 8];
+        const int rng = nearGun->GetAproxWeaponRange(mt);
+        r[0]++, r[nearD < 10 ? 1 : nearD < 20 ? 2 : nearD < 40 ? 3 : 4]++;
+        r[5] += (rng >= nearD) ? 1 : 0, r[6] += nearD, r[7] += rng, r[8] += nearGun->Engaged() ? 1 : 0, r[9] += target->Moving() ? 1 : 0;
+    }
+
+    if (foundcas)
+        gArtReqOut[team % 8][4]++;
 
     delete myit;
 

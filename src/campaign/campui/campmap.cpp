@@ -374,7 +374,9 @@ int GetAproxDetection(Team who, GridIndex x, GridIndex y)
     if (i < 0 or i > TheCampaign.RadarMapSize)
         return 0; // Off the map
 
-    if (who == FalconLocalSession->GetTeam())
+    extern bool g_bAirDetectFixes;
+    if (who == FalconLocalSession->GetTeam() or
+        (g_bAirDetectFixes and GetRoE(who, FalconLocalSession->GetTeam(), ROE_AIR_ENGAGE) not_eq ROE_ALLOWED))
         ix = 4;
     else
         ix = 0;
@@ -389,10 +391,12 @@ int GetAproxThreat(Team who, GridIndex x, GridIndex y)
     // Find our indexes
     i = (y / MAP_RATIO) * MRX + (x / MAP_RATIO);
 
-    if (i < 0 or i > TheCampaign.RadarMapSize)
+    if (i < 0 or i > TheCampaign.SamMapSize)
         return 0; // Off the map
 
-    if (who == FalconLocalSession->GetTeam())
+    extern bool g_bAirDetectFixes;
+    if (who == FalconLocalSession->GetTeam() or
+        (g_bAirDetectFixes and GetRoE(who, FalconLocalSession->GetTeam(), ROE_AIR_ENGAGE) not_eq ROE_ALLOWED))
         ix = 4;
     else
         ix = 0;

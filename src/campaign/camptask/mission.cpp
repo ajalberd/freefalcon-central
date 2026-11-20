@@ -152,6 +152,7 @@ MissionRequestClass::~MissionRequestClass(void)
 // interdiction, CAS, BAI, SEAD, OCA, bombing, anti-ship, ASW, FAC); their aircraft fly air-to-air and support missions only. Isolates
 // what an air force does to the war through the air battle from what it does by attacking the ground.
 int g_nNoA2GTeams = 0; // bit per team
+int g_nNoAirTeams = 0, gNoAirBlocked = 0; // noair=: bit per team, requests blocked (see RequestMission)
 
 static bool AirToGroundMission(int m)
 {
@@ -190,6 +191,17 @@ CampaignTime gTraceReqStart = 0;
 int MissionRequestClass::RequestMission(void)
 {
     TraceReq("request", this);
+
+    // campsim experiment (noair=TEAM[,TEAM...], off = stock): those teams request no air missions at all -- strike, CAP, intercept,
+    // escort, recon, airlift -- so only the flights already in the air at the start ever fly. Isolates the ground war.
+    extern int g_nNoAirTeams, gNoAirBlocked;
+
+    if (g_nNoAirTeams and who > 0 and who < NUM_TEAMS and (g_nNoAirTeams bitand (1 << who)))
+    {
+        gNoAirBlocked++;
+        return -1;
+    }
+
     if (g_nNoA2GTeams and who > 0 and who < NUM_TEAMS and (g_nNoA2GTeams bitand (1 << who)) and AirToGroundMission(mission))
     {
         gNoA2GBlocked++;

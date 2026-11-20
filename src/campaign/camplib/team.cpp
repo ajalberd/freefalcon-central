@@ -3993,7 +3993,8 @@ void StartOffensive(int team, int bonus)
 
 #endif
 
-    if (TeamInfo[team]->GetSupplyAvail() < StartOffBonusSup)
+    extern int g_nOffSupCheat;
+    if (g_nOffSupCheat and TeamInfo[team]->GetSupplyAvail() < StartOffBonusSup)
         TeamInfo[team]->SetSupplyAvail(
             StartOffBonusSup); //from 5000 to StartOffBonusSup
 
@@ -4001,7 +4002,7 @@ void StartOffensive(int team, int bonus)
         TeamInfo[team]->SetFuelAvail(
             StartOffBonusFuel); //from 5000 to StartOffBonusFuel
 
-    if (TeamInfo[team]->GetReplacementsAvail() < StartOffBonusRepl)
+    if (g_nOffSupCheat and TeamInfo[team]->GetReplacementsAvail() < StartOffBonusRepl)
         TeamInfo[team]->SetReplacementsAvail(
             StartOffBonusRepl); //from 1000 to StartOffBonusRep
 

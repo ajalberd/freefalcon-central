@@ -733,6 +733,11 @@ int ProduceSupplies(CampaignTime deltaTime)
     int type;
     ulong supply[NUM_TEAMS] = {0}, fuel[NUM_TEAMS] = {0}, s, f, power;
     ulong replacements[NUM_TEAMS] = {0};
+    extern bool g_bSeparatedEconomy;
+    static float gSepDepotFrac[NUM_TEAMS];
+    static float gSepArmyBaseFrac[NUM_TEAMS];
+    int sepDepStat[NUM_TEAMS] = {0}, sepDepCnt[NUM_TEAMS] = {0};
+    int sepAbStat[NUM_TEAMS] = {0}, sepAbCnt[NUM_TEAMS] = {0};
     MissionRequestClass mis;
     GridIndex x, y;
 
@@ -745,9 +750,19 @@ int ProduceSupplies(CampaignTime deltaTime)
         {
             type = o->GetType();
 
+            if (g_bSeparatedEconomy and o->GetObjectiveOldown() == o->GetOwner())
+            {
+                int ow = o->GetTeam();
+                if (ow >= 0 and ow < NUM_TEAMS)
+                {
+                    if (type == TYPE_DEPOT) { sepDepStat[ow] += o->GetObjectiveStatus(); sepDepCnt[ow]++; }
+                    else if (type == TYPE_ARMYBASE) { sepAbStat[ow] += o->GetObjectiveStatus(); sepAbCnt[ow]++; }
+                }
+            }
+
             //Cobra Added Army, depot, and port per JimG
             if ((type == TYPE_FACTORY or type == TYPE_PORT or
-                 ((type == TYPE_ARMYBASE or type == TYPE_DEPOT) and not g_bStoresNoProd and (not g_bSupplyStocks or g_bStoresProduce))) and
+                 ((type == TYPE_ARMYBASE or type == TYPE_DEPOT) and not g_bSeparatedEconomy and not g_bStoresNoProd and (not g_bSupplyStocks or g_bStoresProduce))) and
                 o->GetObjectiveOldown() == o->GetOwner()) // Supply
             {
                 if (g_bPowerGrid)
@@ -894,6 +909,18 @@ int ProduceSupplies(CampaignTime deltaTime)
             o = GetNextObjective(&myit);
         }
     }
+    // SeparatedEconomy: update each team's intact Depot and Army Base fractions (1.0 if a team has 0 of that type on the map)
+    {
+        extern float gSepDepotFracPub[NUM_TEAMS], gSepArmyBaseFracPub[NUM_TEAMS];
+        for (who = 0; who < NUM_TEAMS; who++)
+        {
+            gSepDepotFrac[who] = sepDepCnt[who] > 0 ? (float)sepDepStat[who] / (float)(sepDepCnt[who] * 100) : 1.0F;
+            gSepArmyBaseFrac[who] = sepAbCnt[who] > 0 ? (float)sepAbStat[who] / (float)(sepAbCnt[who] * 100) : 1.0F;
+            gSepDepotFracPub[who] = gSepDepotFrac[who];
+            gSepArmyBaseFracPub[who] = gSepArmyBaseFrac[who];
+        }
+    }
+
     // rates are per day - convert to this interval
     rate = (float)deltaTime / (float)CampaignDay;
 
@@ -907,12 +934,12 @@ int ProduceSupplies(CampaignTime deltaTime)
 
         // end added section
 
-        supply[who] = AUTOMATIC_SUPPLY +
+        supply[who] = ((g_bSeparatedEconomy and supply[who] == 0) ? 0 : AUTOMATIC_SUPPLY) +
                       FloatToInt32((supply[who] / 5) * rate * actionBonus);
         fuel[who] =
-            AUTOMATIC_SUPPLY + FloatToInt32(fuel[who] * rate * actionBonus);
+            ((g_bSeparatedEconomy and fuel[who] == 0) ? 0 : AUTOMATIC_SUPPLY) + FloatToInt32(fuel[who] * rate * actionBonus);
         replacements[who] =
-            AUTOMATIC_REPLACEMENTS +
+            ((g_bSeparatedEconomy and replacements[who] == 0) ? 0 : AUTOMATIC_REPLACEMENTS) +
             FloatToInt32((replacements[who] / 40) * rate * actionBonus);
 
 #ifdef DEBUG
@@ -924,6 +951,10 @@ int ProduceSupplies(CampaignTime deltaTime)
         // share of their supply; fuel and replacements as before
         if (g_nProdCutTeam > 0 and who == g_nProdCutTeam and g_nProdCutPct >= 0 and g_nProdCutPct not_eq 100)
             supply[who] = supply[who] * g_nProdCutPct / 100;
+
+        // ProdCutTeam 8 = every team, supply AND fuel (ground units take fuel as a supply top-up, so cutting supply alone leaks)
+        if (g_nProdCutTeam == 8 and g_nProdCutPct >= 0 and g_nProdCutPct not_eq 100)
+            supply[who] = supply[who] * g_nProdCutPct / 100, fuel[who] = fuel[who] * g_nProdCutPct / 100;
 
         gSupplyDiag[who][SUPDIAG_PROD_SUPPLY] += supply[who];
         gSupplyDiag[who][SUPDIAG_PROD_FUEL] += fuel[who];
@@ -1973,6 +2004,11 @@ int SupplyUnits(Team who, CampaignTime deltaTime)
                 fuel = FloatToInt32(unit->GetUnitFuelNeed(FALSE) * fratio *
                                     typeBonus);
 
+                extern bool g_bSeparatedEconomy;
+                extern float gSepDepotFracPub[NUM_TEAMS], gSepArmyBaseFracPub[NUM_TEAMS];
+                if (g_bSeparatedEconomy and unit->IsBattalion())
+                    supply = FloatToInt32(supply * gSepDepotFracPub[who]);
+
                 // sxfront=P: a battalion engaged with the enemy gets only P% of its delivery (convoys do not reach a unit under fire).
                 // campsim: resupply outruns use (Blue battalions under 50% supply 2.2% of unit-hours, median low point 80%).
                 if (g_nSxFront >= 0 and g_nSxFront < 100 and unit->IsBattalion() and (unit->Engaged() or unit->Combat()))
@@ -2025,13 +2061,28 @@ int SupplyUnits(Team who, CampaignTime deltaTime)
 
                         if (repl_a > 0)
                         {
-                            TeamInfo[who]->SetReplacementsAvail(
-                                TeamInfo[who]->GetReplacementsAvail() - repl_a);
-                            unit->ChangeVehicles(min(
-                                repl_a, TeamInfo[who]->GetReplacementsAvail()));
-                            repl_a_s += min(
-                                repl_a,
-                                TeamInfo[who]->GetReplacementsAvail()); // debug
+                            extern bool g_bSupplyLogicFixes;
+                            if (g_bSupplyLogicFixes)
+                            {
+                                int avail = TeamInfo[who]->GetReplacementsAvail();
+                                int give = min(repl_a, avail);
+                                if (give > 0)
+                                {
+                                    TeamInfo[who]->SetReplacementsAvail(avail - give);
+                                    unit->ChangeVehicles(give);
+                                    repl_a_s += give;
+                                }
+                            }
+                            else
+                            {
+                                TeamInfo[who]->SetReplacementsAvail(
+                                    TeamInfo[who]->GetReplacementsAvail() - repl_a);
+                                unit->ChangeVehicles(min(
+                                    repl_a, TeamInfo[who]->GetReplacementsAvail()));
+                                repl_a_s += min(
+                                    repl_a,
+                                    TeamInfo[who]->GetReplacementsAvail()); // debug
+                            }
                         }
                     }
                     else
@@ -2053,13 +2104,31 @@ int SupplyUnits(Team who, CampaignTime deltaTime)
 
                         if (repl_v > 0)
                         {
-                            TeamInfo[who]->SetReplacementsAvail(
-                                TeamInfo[who]->GetReplacementsAvail() - repl_v);
-                            unit->ChangeVehicles(min(
-                                repl_v, TeamInfo[who]->GetReplacementsAvail()));
-                            repl_v_s += min(
-                                repl_v,
-                                TeamInfo[who]->GetReplacementsAvail()); // debug
+                            extern bool g_bSupplyLogicFixes, g_bSeparatedEconomy;
+                            extern float gSepArmyBaseFracPub[NUM_TEAMS];
+                            if (g_bSeparatedEconomy)
+                                repl_v = FloatToInt32(repl_v * gSepArmyBaseFracPub[who]);
+                            if (g_bSupplyLogicFixes)
+                            {
+                                int avail = TeamInfo[who]->GetReplacementsAvail();
+                                int give = min(repl_v, avail);
+                                if (give > 0)
+                                {
+                                    TeamInfo[who]->SetReplacementsAvail(avail - give);
+                                    unit->ChangeVehicles(give);
+                                    repl_v_s += give;
+                                }
+                            }
+                            else
+                            {
+                                TeamInfo[who]->SetReplacementsAvail(
+                                    TeamInfo[who]->GetReplacementsAvail() - repl_v);
+                                unit->ChangeVehicles(min(
+                                    repl_v, TeamInfo[who]->GetReplacementsAvail()));
+                                repl_v_s += min(
+                                    repl_v,
+                                    TeamInfo[who]->GetReplacementsAvail()); // debug
+                            }
                         }
                     }
 

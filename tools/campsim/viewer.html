@@ -69,6 +69,12 @@
     <label><input type="checkbox" id="l-trail" checked> movement trails</label>
     <label><input type="checkbox" id="l-flip" checked> highlight captures</label>
     <label><input type="checkbox" id="l-win" checked> win objectives</label>
+    <label>fights (fade over 6 h):</label>
+    <label><input type="checkbox" id="fx-0" checked> <span style="color:#ff9f1c">●</span> artillery</label>
+    <label><input type="checkbox" id="fx-1" checked> <span style="color:#ff4040">●</span> ground fire</label>
+    <label><input type="checkbox" id="fx-2" checked> <span style="color:#fff3a0">●</span> air strikes</label>
+    <label><input type="checkbox" id="fx-3"> <span style="color:#6cc8ff">●</span> naval</label>
+    <label><input type="checkbox" id="fx-lines" checked> artillery lines to the guns</label>
     <label>colour <select id="colormode"><option value="team">team</option><option value="orders">orders</option></select></label>
   </div>
   <h3>Scripted events (click to jump)</h3>
@@ -439,6 +445,43 @@ function shape(kind, x, y, r) {
   }
   g.closePath();
 }
+// Fights (campsim "fx", one list per frame): [x km, y km, kind, shooting team, shots, losses, shooter x, shooter y] per 4 km
+// target cell. Each splash is drawn in the frame it happened and the next FX_AGE-1 frames, growing and fading: a busy front
+// reads as a glowing band, a quiet one cools off. Size ~ sqrt of losses (shots when nothing was hit).
+const FX_AGE = 6, FX_COL = [[255,159,28],[255,64,64],[255,243,160],[108,200,255]];
+function drawFights() {
+  if (!frames[idx] || !frames[idx].fx) return;
+  const on = [0,1,2,3].map(k => $('fx-' + k).checked), lines = $('fx-lines').checked;
+  const z = Math.max(.6, Math.min(2.5, view.s / 1.2));
+  g.globalCompositeOperation = 'lighter';
+  for (let age = FX_AGE - 1; age >= 0; age--) {
+    const fr = frames[idx - age]; if (!fr || !fr.fx) continue;
+    const fade = 1 - age / FX_AGE;
+    for (const [x, y, kind, team, shots, losses, sx, sy] of fr.fx) {
+      if (!on[kind]) continue;
+      const [r, gg, b] = FX_COL[kind];
+      const w = Math.sqrt(losses > 0 ? losses : shots * .15);
+      const R = (3 + 2.2 * w) * z * (1 + age * .35), px = X(x), py = Y(y);
+      const gr = g.createRadialGradient(px, py, 0, px, py, R);
+      gr.addColorStop(0, `rgba(255,255,235,${.9 * fade * fade})`);   // hot white core, gone first
+      gr.addColorStop(.18, `rgba(${r},${gg},${b},${.85 * fade})`);
+      gr.addColorStop(.55, `rgba(${r},${gg},${b},${.3 * fade})`);
+      gr.addColorStop(1, `rgba(${r},${gg},${b},0)`);
+      g.fillStyle = gr; g.fillRect(px - R, py - R, R * 2, R * 2);
+      if (age === 0 && losses > 0) {                    // the hour it happens: a hard ring in the shooter's colour
+        g.globalCompositeOperation = 'source-over';
+        g.strokeStyle = tcol(team); g.lineWidth = 1.2; g.globalAlpha = .9;
+        g.beginPath(); g.arc(px, py, Math.max(2.5, R * .45), 0, 7); g.stroke();
+        g.globalAlpha = 1; g.globalCompositeOperation = 'lighter';
+      }
+      if (kind === 0 && lines && age < 2 && (sx || sy)) {   // artillery: faint line back to where the guns stood
+        g.strokeStyle = `rgba(255,159,28,${.35 * fade})`; g.lineWidth = 1;
+        g.beginPath(); g.moveTo(X(sx), Y(sy)); g.lineTo(px, py); g.stroke();
+      }
+    }
+  }
+  g.globalCompositeOperation = 'source-over';
+}
 function draw() {
   g.fillStyle = '#0b1a2b'; g.fillRect(0, 0, cv.width, cv.height);
   if (!meta || !frames.length) return;
@@ -497,6 +540,7 @@ function draw() {
       }
     }
   }
+  drawFights();
   const byOrders = $('colormode').value === 'orders';
   if ($('l-trail').checked && idx > 0) {
     const p = frames[idx - 1];
@@ -729,7 +773,7 @@ $('play').onclick = () => setPlay(!playing);
 $('step-').onclick = () => show(idx - 1);
 $('step+').onclick = () => show(idx + 1);
 $('seek').oninput = e => show(+e.target.value);
-for (const id of ['l-terr','l-obj','l-gnd','l-air','l-trail','l-flip','colormode']) $(id).onchange = draw;
+for (const id of ['l-terr','l-obj','l-gnd','l-air','l-trail','l-flip','colormode','fx-0','fx-1','fx-2','fx-3','fx-lines']) $(id).onchange = draw;
 addEventListener('keydown', e => {
   if (e.target.tagName === 'SELECT') return;
   if (e.key === ' ') { setPlay(!playing); e.preventDefault(); }

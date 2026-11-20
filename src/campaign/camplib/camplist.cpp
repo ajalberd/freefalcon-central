@@ -1201,9 +1201,13 @@ int RebuildEmitterList()
     VuListIterator campit(AllCampList);
     e = (CampEntity)campit.GetFirst();
 
+    extern bool g_bAirDetectFixes;
     while (e)
     {
-        if (e->GetDomain() == DOMAIN_LAND and
+        const bool isNavalSam = g_bAirDetectFixes and e->GetDomain() == DOMAIN_SEA and e->IsTaskForce() and
+                                not((Unit)e)->Inactive() and ((Unit)e)->Real() and
+                                e->GetAproxWeaponRange(Air) > 10;
+        if ((e->GetDomain() == DOMAIN_LAND or isNavalSam) and
             (not e->IsUnit() or
              (not((Unit)e)->Inactive() and ((Unit)e)->Real())))
         {
@@ -1257,8 +1261,9 @@ int RebuildEmitterList()
                     }
                 }
 
-                if (e->IsBattalion() and
-                    e->GetSType() == STYPE_UNIT_AIR_DEFENSE)
+                if ((e->IsBattalion() and
+                     e->GetSType() == STYPE_UNIT_AIR_DEFENSE) or
+                    isNavalSam)
                     // if (e->GetAproxHitChance(LowAir,0) > 0)
                     AirDefenseList->ForcedInsert(e);
 

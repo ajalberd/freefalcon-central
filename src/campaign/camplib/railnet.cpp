@@ -25,6 +25,7 @@
 #include "gtm.h"
 
 extern bool g_bRailTrains;
+extern bool g_bRailFixes;
 extern char g_strRailTrainLines[];
 extern int g_nRailTrainSpeed;
 extern int g_nRailTrainDwell;
@@ -1218,7 +1219,7 @@ void MaybeDeliver(const Route &r, Train &t, Unit train, double now)
 void DeliverAt(const char *route, const char *what, int team, float hx, float hy, int load)
 {
     int supply = load < (int)TeamInfo[team]->GetSupplyAvail() ? load : (int)TeamInfo[team]->GetSupplyAvail();
-    int fuel = load < (int)TeamInfo[team]->GetFuelAvail() ? load : (int)TeamInfo[team]->GetFuelAvail();
+    int fuel = g_bRailFixes ? 0 : (load < (int)TeamInfo[team]->GetFuelAvail() ? load : (int)TeamInfo[team]->GetFuelAvail());
 
     // Who is near the railhead and short of something, nearest first.
     const float reach = (g_nRailRailheadKm > 0 ? g_nRailRailheadKm : 1) * GRID_SIZE_FT;
@@ -1235,7 +1236,8 @@ void DeliverAt(const char *route, const char *what, int team, float hx, float hy
 
     for (Unit u = GetFirstUnit(&it); u; u = GetNextUnit(&it))
     {
-        if (u->GetTeam() not_eq team or not u->IsBattalion() or u->IsDead() or u->IsTrain())
+        const bool sameSide = g_bRailFixes ? (GetRoE(u->GetTeam(), team, ROE_GROUND_FIRE) not_eq ROE_ALLOWED) : (u->GetTeam() == team);
+        if (not sameSide or not u->IsBattalion() or u->IsDead() or u->IsTrain())
             continue;
 
         const float d = hypotf(u->XPos() - hx, u->YPos() - hy);
@@ -1243,7 +1245,7 @@ void DeliverAt(const char *route, const char *what, int team, float hx, float hy
         if (d > reach)
             continue;
 
-        Need n = {u, d, u->GetUnitSupplyNeed(FALSE), u->GetUnitFuelNeed(FALSE)};
+        Need n = {u, d, u->GetUnitSupplyNeed(FALSE), g_bRailFixes ? 0 : u->GetUnitFuelNeed(FALSE)};
 
         if (n.s > 0 or n.f > 0)
             needs.push_back(n);
@@ -1264,7 +1266,9 @@ void DeliverAt(const char *route, const char *what, int team, float hx, float hy
         if (s <= 0 and f <= 0)
             break;
 
-        n.u->SupplyUnit(s > 0 ? s * 98 / 100 : 0, f > 0 ? f * 98 / 100 : 0);
+        const int delivS = s > 0 ? (g_bRailFixes ? max(1, s * 98 / 100) : s * 98 / 100) : 0;
+        const int delivF = f > 0 ? (g_bRailFixes ? max(1, f * 98 / 100) : f * 98 / 100) : 0;
+        n.u->SupplyUnit(delivS, delivF);
         gaveS += s > 0 ? s : 0;
         gaveF += f > 0 ? f : 0;
         units++;
@@ -1359,20 +1363,34 @@ void UnitClass::SetTrain(int p)
 // are copied out under the lock, worked on, and written back, so the objective
 // scans in FindTermini never hold up the sim thread's per-car RailTrainPose.
 void RailTroopTick(const std::vector<std::vector<char>> &downs);
+void ResetRailTroopState();
+double g_lastRailTick = -1.0;
 
 void RailCampaignTick(int startup)
 {
     if (not g_bRailTrains or not FalconLocalGame or not FalconLocalGame->IsLocal())
         return;
 
+    double now = GameSeconds();
     {
         std::lock_guard<std::mutex> hold(g_lock);
 
         if (not LoadRoutes())
             return;
+
+        if (startup or (g_lastRailTick >= 0.0 and now < g_lastRailTick))
+        {
+            g_trains.clear();
+            g_transloads.clear();
+            g_bridgeObjs.clear();
+            g_bridgeNames.clear();
+            g_bridgesBound = false;
+            g_bridgeObjOwnersAt = -1.0;
+            ResetRailTroopState();
+        }
+        g_lastRailTick = now;
     }
 
-    double now = GameSeconds();
     EnlistPlacedTrains();
 
     if (not g_bridgesBound)
@@ -2361,6 +2379,16 @@ void LogTroopStats(double now, bool force)
 void RailWaveTick(double now);
 
 // Called from RailCampaignTick each stage, after the bridge pass.
+void ResetRailTroopState()
+{
+    g_riders.clear();
+    g_reboard.clear();
+    g_mob.clear();
+    g_mobDone.clear();
+    g_mobLast = -1.0;
+    memset(&g_mobStats, 0, sizeof(g_mobStats));
+}
+
 void RailTroopTick(const std::vector<std::vector<char>> &downs)
 {
     if (not g_bRailTroops)

@@ -29,6 +29,15 @@ int gMovePartial[8] = {0};
 // at ground/sea targets (unit.cpp CollectWeapons), [3] waiting to move (the "use supply when not moving" rule)
 int gSupplyUse[8][4] = {{0}};
 extern float gSupplyUseGround[]; // supply.cpp, g_bSupplySplitShares
+// campsim diagnostic (SUPACCT), per battalion slot, supply % points: [0] moving, [1] waiting to move, [2] firing,
+// [3] received as supply, [4] arriving supply diverted into the ammo pools (in % of the unit), [5] grid steps moved
+float gSupAcct[MAX_CAMP_ENTITIES][7];
+
+static inline void SupAcct(int id, int k, float v)
+{
+    if (id >= 0 and id < MAX_CAMP_ENTITIES)
+        gSupAcct[id][k] += v;
+}
 
 // campsim research (fueltank=1, movefuel=N; off = stock): a wheeled or tracked battalion gets a fuel tank beside its supply. Every move
 // burn event (21 steps, the one that costs supply) also empties the tank by N points; an empty tank stops the unit; the fuel pool refills
@@ -160,6 +169,8 @@ extern bool g_bOldSamActivity;
 extern int GetArrivalSpeed(const UnitClass *u);
 extern int FindUnitSupportRole(Unit u);
 extern int PositionToSupportUnit(Battalion e);
+extern bool g_bArtFollowFront; // F4Config.cpp; see ArtFollowObjective in gndunit.cpp
+bool AdFollower(Unit u);       // gndunit.cpp: AdFollowFront
 extern void FindVehiclePosition(SimInitDataClass *initData);
 
 // ============================================
@@ -983,6 +994,27 @@ int BattalionClass::MoveUnit(CampaignTime time)
             SetTempDest(1);
         }
     }
+    else if (((g_bArtFollowFront and GetUnitNormalRole() == GRO_FIRESUPPORT and not GetUnitParent()) or AdFollower(this)) and
+             not Broken() and not Retreating() and not PlayerHeld() and GetUnitSupply() > 30 and // stock "has weapons" (CheckTactic)
+             not(Engaged() and GetTarget()))
+    {
+        // ArtFollowFront: a gun with no brigade moves into range of the nearest friendly attack or defence
+        // (PositionToSupportUnit); one that is shooting stays put. Nothing to follow: stock behaviour.
+        GridIndex ox, oy, nx2, ny2;
+        GetUnitDestination(&ox, &oy);
+
+        if (PositionToSupportUnit(this) == 1)
+        {
+            GetUnitDestination(&nx2, &ny2);
+
+            // a new destination: the route to the old one is stale (5 km slack: the unit we follow moves every tick)
+            if (Distance(ox, oy, nx2, ny2) > 5.0F)
+            {
+                ClearUnitPath();
+                DisposeWayPoints();
+            }
+        }
+    }
     else if (GetUnitTactic() == GTACTIC_SUPPORT_UNIT)
     {
         if (Ordered() and PositionToSupportUnit(this) < 1)
@@ -1052,7 +1084,35 @@ int BattalionClass::MoveUnit(CampaignTime time)
     }
     else if (TempDest())
     {
-        PickFinalLocation();
+        // campsim ARTFOLLOW: a gun that follows the front falling back to its GTM post (how often, how far it re-aims)
+        const bool artFollower = (g_bArtFollowFront and GetUnitNormalRole() == GRO_FIRESUPPORT and not GetUnitParent()) or AdFollower(this);
+        GridIndex ox, oy, px, py;
+        GetUnitDestination(&ox, &oy);
+
+        // ArtFollowFront: a following gun that cannot advance this tick (shooting, supply 30 or less, nothing to follow)
+        // holds where it is. Stock sent it back to its GTM post, the old artillery site in the rear, and it marched forward
+        // again next tick: ROK's ~30 guns fell back 180-300 times per 6 h, each re-aimed 50-90 km (campsim ARTFOLLOW), and
+        // drove 280-300 km a day for a front that moved about 25. Broken, retreating or player-held guns keep stock.
+        if (artFollower and not Broken() and not Retreating() and not PlayerHeld())
+        {
+            SetUnitDestination(x, y);
+
+            if (Distance(ox, oy, x, y) > 5.0F)
+            {
+                ClearUnitPath();
+                DisposeWayPoints();
+            }
+        }
+        else
+            PickFinalLocation();
+
+        if (artFollower)
+        {
+            extern int gArtFollowDiag[8][4];
+            GetUnitDestination(&px, &py);
+            gArtFollowDiag[GetTeam() % 8][2]++;
+            gArtFollowDiag[GetTeam() % 8][3] += FloatToInt32(Distance(ox, oy, px, py));
+        }
     }
 
     GetUnitDestination(&nx, &ny);
@@ -1445,6 +1505,7 @@ int BattalionClass::MoveUnit(CampaignTime time)
 
         if (moving and ChangeUnitLocation(h) > 0)
         {
+            SupAcct(GetCampID(), 5, 1.0F);
             SetUnitNextMove();
             GetLocation(&x, &y);
 
@@ -1458,6 +1519,7 @@ int BattalionClass::MoveUnit(CampaignTime time)
                 int use = 2 * g_nSupplyUseMult * (GetTeam() == g_nSupplyUseTeam ? g_nSupplyUseTeamMult : 1) * ((g_nSxAttackUse > 1 and GetUnitOrders() == GORD_CAPTURE) ? g_nSxAttackUse : 1); // sxattackuse
                 supply = (supply > use) ? supply - use : 0;
                 gSupplyUse[GetTeam() % 8][0] += use;
+                SupAcct(GetCampID(), 0, (float)use);
                 gSupplyUseGround[GetTeam() % NUM_TEAMS] += (float)use * GetTotalVehicles() / 100.0F;
                 // fatigue++;
                 SetUnitMoved(0);
@@ -1516,6 +1578,7 @@ int BattalionClass::MoveUnit(CampaignTime time)
                 int use = 2 * g_nSupplyUseMult * (GetTeam() == g_nSupplyUseTeam ? g_nSupplyUseTeamMult : 1) * ((g_nSxAttackUse > 1 and GetUnitOrders() == GORD_CAPTURE) ? g_nSxAttackUse : 1); // sxattackuse
                 supply = (supply > use) ? supply - use : 0;
                 gSupplyUse[GetTeam() % 8][3] += use;
+                SupAcct(GetCampID(), 1, (float)use);
                 gSupplyUseGround[GetTeam() % NUM_TEAMS] += (float)use * GetTotalVehicles() / 100.0F;
             }
         }
@@ -1560,10 +1623,19 @@ int BattalionClass::DoCombat()
 
     SetCombatTime(TheCampaign.CurrentTime);
 
+    extern float gFireAcct[][16]; // campsim FIRECOST: combat checks, ... with a ground target, ... fought
+    float *fa = (GetCampID() >= 0 and GetCampID() < MAX_CAMP_ENTITIES) ? gFireAcct[GetCampID()] : NULL;
+
+    if (fa)
+        fa[5] += 1.0F;
+
     if (Engaged())
     {
         FalconEntity *e = GetTarget();
         FalconEntity *a = GetAirTarget();
+
+        if (fa and e)
+            fa[6] += 1.0F;
 
         // Check vs our Ground Target
         if (not e)
@@ -1575,6 +1647,9 @@ int BattalionClass::DoCombat()
         {
             if (Combat() and IsAggregate())
             {
+                if (fa)
+                    fa[7] += 1.0F;
+
                 combat = ::DoCombat(this, e);
 
                 if (combat <= 0 or Targeted())
@@ -1583,6 +1658,14 @@ int BattalionClass::DoCombat()
                         NULL); // Clear targeting data so we can look for another
                     SetTargeted(0);
                 }
+            }
+
+            // campsim readout (ARTCALL): odds of the battalion we shoot at, per its team: <10, 10-19, 20-39, 40+, already supported
+            if (e->IsUnit() and e->GetDomain() == DOMAIN_LAND)
+            {
+                extern int gArtOddsHist[8][5];
+                const int o = ((Unit)e)->GetOdds();
+                gArtOddsHist[e->GetTeam() % 8][((Unit)e)->Supported() ? 4 : o < 10 ? 0 : o < 20 ? 1 : o < 40 ? 2 : 3]++;
             }
 
             // Check if our target should call in Artillery/CAS against us (Only for enemy battalions with bad odds)
@@ -2122,6 +2205,7 @@ int g_nAmmoWeight = 100;
 // ammoload=PCT (default 100): each pool holds PCT % of the rounds the vehicle data lists, so the same fire empties it sooner.
 int g_nAmmoLoad = 100;
 int g_nArtSupport = 0; // artsupport= (see the support check in the combat update)
+int gArtOddsHist[8][5] = {{0}}; // campsim ARTCALL readout (see the support check in the combat update)
 // rounds each battalion has fired from each pool since the start (campsim AMMOTYPE readout); not saved
 float gAmmoFired[MAX_CAMP_ENTITIES][2];
 float gAmmoDef[MAX_CAMP_ENTITIES][2];
@@ -2438,7 +2522,18 @@ void BattalionClass::SupplyUnit(int supply, int fuel)
         }
     }
     else if (GetMovementType() == Wheeled or GetMovementType() == Tracked)
-        supply = supply + fuel / 2;
+    {
+        extern int g_nProdCutTeam, g_nProdCutPct;
+        extern bool g_bProdCutGndFuel;
+
+        // ProdCutGndFuel: the cut team's ground units also get only ProdCutPct % of their fuel top-up (aircraft fuel untouched)
+        if (g_bProdCutGndFuel and g_nProdCutPct >= 0 and g_nProdCutPct < 100 and (GetTeam() == g_nProdCutTeam or g_nProdCutTeam == 8))
+            fuel = fuel * g_nProdCutPct / 100;
+
+        extern bool g_bSupplyLogicFixes;
+        if (not g_bSupplyLogicFixes)
+            supply = supply + fuel / 2;
+    }
 
     if (AmmoUnit(this) and supply > 0) // ammopools: arriving supply refills the pools first
     {
@@ -2459,12 +2554,14 @@ void BattalionClass::SupplyUnit(int supply, int fuel)
 
             supply -= take;
             gAmmoDiag[GetTeam() % 8][2] += take;
+            SupAcct(GetCampID(), 4, take * 100.0F / (float)GetTotalVehicles());
         }
 
         AmmoNoteState(this);
     }
 
     got = (supply * 100) / GetTotalVehicles();
+    SupAcct(GetCampID(), 3, (float)got);
     SetUnitSupply(GetUnitSupply() + got);
 }
 
@@ -3472,6 +3569,14 @@ int BattalionClass::Reaction(CampEntity e, int knowledge, float range)
 int BattalionClass::ChooseTactic(void)
 {
     int priority = 0, tid;
+    {
+        extern int gAudit2D[16];
+        extern bool g_bUnitLogicFixes;
+        if (g_bUnitLogicFixes)
+            haveWeaps = -1;
+        else if (haveWeaps >= 0)
+            gAudit2D[9]++;
+    }
 
     tid = FirstGroundTactic;
 

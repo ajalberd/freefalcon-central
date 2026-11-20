@@ -731,6 +731,10 @@ void MenuSetCampLayerCB(long ID, short, C_Base *)
         campLayer = C_Map::CAMP_OVERLAY_DAMAGE;
         break;
 
+    case MID_CAMP_LAYER_HUBS:
+        campLayer = C_Map::CAMP_OVERLAY_HUBS;
+        break;
+
     default:
         campLayer = C_Map::CAMP_OVERLAY_OFF;
         break;
@@ -1947,6 +1951,7 @@ void SetMapSettings()
                 (want == C_Map::CAMP_OVERLAY_POWER) ? MID_CAMP_LAYER_POWER :
                 (want == C_Map::CAMP_OVERLAY_SUPPLY) ? MID_CAMP_LAYER_SUPPLY :
                 (want == C_Map::CAMP_OVERLAY_DAMAGE) ? MID_CAMP_LAYER_DAMAGE :
+                (want == C_Map::CAMP_OVERLAY_HUBS) ? MID_CAMP_LAYER_HUBS :
                                                        MID_CAMP_LAYER_PROD,
                 1);
             gMapMgr->ShowCampaignOverlay(want);
@@ -2803,12 +2808,20 @@ static void NavalStationRefresh(C_PopupList *menu)
     _TCHAR name[48] = {0};
     un->GetName(name, 40, FALSE);
 
+    bool overFriendlyPort = false;
+    if (not ShipWater(gNavStationX, gNavStationY))
+    {
+        Objective po = FindNearestObjective(gNavStationX, gNavStationY, NULL, 3);
+        if (po and po->GetType() == TYPE_PORT and po->GetTeam() == un->GetTeam() and po->GetObjectiveStatus() > 0)
+            overFriendlyPort = true;
+    }
+
     _TCHAR label[96];
-    sprintf(label, "Send %s here", name);
+    sprintf(label, overFriendlyPort ? "Dock %s at port" : "Send %s here", name);
     menu->SetItemLabel(MID_NAVAL_STATION, label);
     menu->SetItemFlagBitOff(MID_NAVAL_STATION, C_BIT_INVISIBLE);
 
-    if (ShipWater(gNavStationX, gNavStationY))
+    if (ShipWater(gNavStationX, gNavStationY) or overFriendlyPort)
         menu->SetItemFlagBitOn(MID_NAVAL_STATION, C_BIT_ENABLED);
     else
         menu->SetItemFlagBitOff(MID_NAVAL_STATION, C_BIT_ENABLED);
@@ -2885,10 +2898,60 @@ static long CampaignMapTip(long iconID)
 
             if (full > 0)
                 at += sprintf(&text[at], " - %d%% strength", (u->GetTotalVehicles() * 100 + full / 2) / full);
+
+            extern bool g_bSeparatedEconomy;
+            if (g_bSeparatedEconomy and u->IsBattalion())
+            {
+                const int sup = u->GetUnitSupply();
+                at += sprintf(&text[at], " - supply %d%%%s", sup, sup < 50 ? " [low]" : "");
+            }
+
+            if (u->IsSquadron())
+            {
+                extern bool AirFuelOnFor(int team);
+                extern long AirFuelCap(SquadronClass *sq);
+                Squadron sq = (Squadron)u;
+                if (AirFuelOnFor(sq->GetTeam()))
+                {
+                    const long cap = AirFuelCap(sq);
+                    if (cap > 0)
+                    {
+                        int pct = (int)((sq->GetSquadronFuel() * 100L + cap / 2) / cap);
+                        if (pct > 100) pct = 100;
+                        if (pct < 0) pct = 0;
+                        at += sprintf(&text[at], " - fuel %d%%", pct);
+                    }
+                }
+            }
         }
         else if (e->IsObjective())
-            at += sprintf(&text[at], " - %d%%",
-                          (int)((Objective)e)->GetObjectiveStatus());
+        {
+            Objective ob = (Objective)e;
+            at += sprintf(&text[at], " - %d%%", (int)ob->GetObjectiveStatus());
+
+            const int ot = ob->GetType();
+            if (ot == TYPE_AIRBASE)
+                at += sprintf(&text[at], ob->GetObjectiveStatus() < 20 ? " - runway closed" : " - runway open");
+
+            extern bool g_bSeparatedEconomy;
+            if (g_bSeparatedEconomy)
+            {
+                extern float gSepDepotFracPub[8], gSepArmyBaseFracPub[8];
+                const int tm = ob->GetTeam();
+                if (ot == TYPE_DEPOT and tm >= 0 and tm < 8)
+                    at += sprintf(&text[at], " - ground supply hub (net %d%%)", (int)(gSepDepotFracPub[tm] * 100.0F + 0.5F));
+                else if (ot == TYPE_ARMYBASE and tm >= 0 and tm < 8)
+                    at += sprintf(&text[at], " - ground repl hub (net %d%%)", (int)(gSepArmyBaseFracPub[tm] * 100.0F + 0.5F));
+                else if (ot == TYPE_COM_CONTROL and tm >= 0 and tm < 8)
+                    at += sprintf(&text[at], " - depots %d%% | army bases %d%%",
+                                  (int)(gSepDepotFracPub[tm] * 100.0F + 0.5F),
+                                  (int)(gSepArmyBaseFracPub[tm] * 100.0F + 0.5F));
+                else if (ot == TYPE_FACTORY or ot == TYPE_PORT)
+                    at += sprintf(&text[at], " - production");
+                else if (ot == TYPE_REFINERY)
+                    at += sprintf(&text[at], " - fuel production");
+            }
+        }
 
         if (e->IsTaskForce())
         {
@@ -3580,6 +3643,7 @@ void HookupCampaignMenus()
         static _TCHAR lblSupply[] = "Supply flow";
         static _TCHAR lblProd[] = "Production";
         static _TCHAR lblDmg[] = "Target damage";
+        static _TCHAR lblHubs[] = "Depots & Army Bases";
 
         if (menu->AddItem(MID_CAMP_LAYERS, C_TYPE_MENU, lblLayers, 0))
         {
@@ -3593,18 +3657,22 @@ void HookupCampaignMenus()
                           MID_CAMP_LAYERS);
             menu->AddItem(MID_CAMP_LAYER_DAMAGE, C_TYPE_RADIO, lblDmg,
                           MID_CAMP_LAYERS);
+            menu->AddItem(MID_CAMP_LAYER_HUBS, C_TYPE_RADIO, lblHubs,
+                          MID_CAMP_LAYERS);
 
             menu->SetItemGroup(MID_CAMP_LAYER_OFF, MID_CAMP_LAYER_GROUP);
             menu->SetItemGroup(MID_CAMP_LAYER_POWER, MID_CAMP_LAYER_GROUP);
             menu->SetItemGroup(MID_CAMP_LAYER_SUPPLY, MID_CAMP_LAYER_GROUP);
             menu->SetItemGroup(MID_CAMP_LAYER_PROD, MID_CAMP_LAYER_GROUP);
             menu->SetItemGroup(MID_CAMP_LAYER_DAMAGE, MID_CAMP_LAYER_GROUP);
+            menu->SetItemGroup(MID_CAMP_LAYER_HUBS, MID_CAMP_LAYER_GROUP);
 
             menu->SetCallback(MID_CAMP_LAYER_OFF, MenuSetCampLayerCB);
             menu->SetCallback(MID_CAMP_LAYER_POWER, MenuSetCampLayerCB);
             menu->SetCallback(MID_CAMP_LAYER_SUPPLY, MenuSetCampLayerCB);
             menu->SetCallback(MID_CAMP_LAYER_PROD, MenuSetCampLayerCB);
             menu->SetCallback(MID_CAMP_LAYER_DAMAGE, MenuSetCampLayerCB);
+            menu->SetCallback(MID_CAMP_LAYER_HUBS, MenuSetCampLayerCB);
 
             menu->SetItemState(MID_CAMP_LAYER_OFF, 1);
         }

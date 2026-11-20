@@ -360,6 +360,11 @@ int Detected(Unit u, FalconEntity *e, float *range)
 // that could not detect their target (the shot the stock game drops).
 int g_nArtSpot = 0;
 int gArtBlind[8] = {0};
+// campsim DETGATE: per team, battalion shots at ground targets: [0] attempts, [1] dropped because the shooter could not detect the
+// target itself, [2] sum of km of the dropped ones, [3] dropped within 2 km
+// [4] dropped shots by fire-support battalions, [5] by others (direct fire), [6] km sum of the direct-fire ones
+int gDetGate[8][7] = {{0}};
+int g_nTeamSpotFire = 0;
 
 int DoCombat(CampBaseClass *att, FalconEntity *def)
 {
@@ -377,15 +382,44 @@ int DoCombat(CampBaseClass *att, FalconEntity *def)
     // 2001-06-13 ADDED BY S.G. BEFORE WE CAN REALLY COMBAT, WE MUST SEE BE ABLE TO DETECT THE TARGET OURSELF BUT ONLY IF WE ARE A BATTALION
     // This is only called by aggregated UNITS so I safely call CanDetect from att as a unit against def
     // Since this is for SOJ, limit it to battalions...
+    const bool detGround = ((UnitClass *)att)->IsBattalion() and def->OnGround();
+    float detKm = 0.0F;
+
+    if (detGround)
+    {
+        detKm = Distance(att->XPos(), att->YPos(), def->XPos(), def->YPos()) / GRID_SIZE_FT;
+        gDetGate[att->GetTeam() % 8][0]++;
+    }
+
     if (((UnitClass *)att)->IsBattalion() and
         not((UnitClass *)att)->CanDetect(def))
     {
+        if (detGround)
+        {
+            int *g = gDetGate[att->GetTeam() % 8];
+            g[1]++, g[2] += (int)detKm, g[3] += detKm <= 2.0F;
+
+            if (((UnitClass *)att)->GetUnitNormalRole() == GRO_FIRESUPPORT)
+                g[4]++;
+            else
+                g[5]++, g[6] += (int)detKm;
+        }
+
         const bool onCall = ((UnitClass *)att)->Supported() and def->IsUnit() and def->OnGround();
+
+        // TeamSpotFire (teamspot=1, cfg "TeamSpotFire", off = stock): a fire-support battalion (guns, rockets, missiles -- indirect fire)
+        // may fire at a ground unit its own side has spotted, as artillery fires on an observer's report; direct-fire units still need
+        // to see the target themselves. The 2001 gate above was written against radar jamming (SOJ); on the ground it drops 67-93% of
+        // in-range shots (campsim DETGATE). teamspot=2 lets every battalion use its side's spotting (comparison only).
+        extern int g_nTeamSpotFire;
+        const bool teamSeen = g_nTeamSpotFire and def->IsUnit() and def->OnGround() and
+                              (g_nTeamSpotFire >= 2 or ((UnitClass *)att)->GetUnitNormalRole() == GRO_FIRESUPPORT) and
+                              ((CampBaseClass *)def)->GetSpotted(att->GetTeam());
 
         if (onCall)
             gArtBlind[att->GetTeam() % 8]++;
 
-        if (not(g_nArtSpot and onCall))
+        if (not(g_nArtSpot and onCall) and not teamSeen)
         {
             att->StepRadar(0, 0, 1);
             return 0;
@@ -432,7 +466,16 @@ int DoCombat(CampBaseClass *att, FalconEntity *def)
         }
     }
 
+    extern int g_nWeaponMaxAlt;
+    extern float gCombatTargetAltFt;
+    const bool isGA = def->IsFlight() and ((Flight)def)->GetUnitCurrentRole() == ARO_GA;
+    const bool checkAlt = g_nWeaponMaxAlt > 0 and not att->IsFlight() and def->IsFlight() and
+                          ((Flight)def)->Moving() and not(g_nWeaponMaxAlt >= 2 and isGA);
+    if (checkAlt)
+        gCombatTargetAltFt = att->ZPos() - def->ZPos();
     ((Unit)att)->CollectWeapons(damageMods, defmt, weapon, wcount, d);
+    if (checkAlt)
+        gCombatTargetAltFt = -1.0F;
 
     if (not weapon[0])
         return 0; // We have no weapons to shoot

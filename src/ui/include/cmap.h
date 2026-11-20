@@ -296,7 +296,8 @@ public:
         CAMP_OVERLAY_POWER, // production lost to the nearest power plant being down
         CAMP_OVERLAY_SUPPLY, // supply and fuel actually moving through each road node
         CAMP_OVERLAY_PRODUCTION, // who makes the supply, sized against the biggest
-        CAMP_OVERLAY_DAMAGE // how beaten up each objective is, without flying a recon
+        CAMP_OVERLAY_DAMAGE, // how beaten up each objective is, without flying a recon
+        CAMP_OVERLAY_HUBS // depots (ground supply) and army bases (ground replacements)
     };
     void ShowCampaignOverlay(long which);
     // Artscout - 2026: the loaded map's pixel size, so callers stop hardcoding the painted

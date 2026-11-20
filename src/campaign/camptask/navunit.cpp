@@ -993,27 +993,32 @@ int TaskForceClass::MoveUnit(CampaignTime time)
 
             h = DirectionTo(ox, oy, nx, ny, x, y);
 
+            extern bool g_bUnitLogicFixes;
             if (h > 7)
             {
+                if (not g_bUnitLogicFixes) { extern int gAudit2D[16]; gAudit2D[12]++; }
                 moving = 0;
                 h = Here;
             }
 
             // This is kinda hacky - basically, limit change in direction to 45 deg per move
-            if (h > last_direction)
+            if (not g_bUnitLogicFixes or h <= 7)
             {
-                if (h - last_direction < 5)
-                    h = (last_direction + 1) bitand 0x07;
-                else
-                    h = (last_direction + 7) bitand 0x07;
-            }
+                if (h > last_direction)
+                {
+                    if (h - last_direction < 5)
+                        h = (last_direction + 1) bitand 0x07;
+                    else
+                        h = (last_direction + 7) bitand 0x07;
+                }
 
-            else if (h < last_direction)
-            {
-                if (last_direction - h < 5)
-                    h = (last_direction + 7) bitand 0x07;
-                else
-                    h = (last_direction + 1) bitand 0x07;
+                else if (h < last_direction)
+                {
+                    if (last_direction - h < 5)
+                        h = (last_direction + 7) bitand 0x07;
+                    else
+                        h = (last_direction + 1) bitand 0x07;
+                }
             }
 
             //this moves the unit

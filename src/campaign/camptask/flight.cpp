@@ -1028,6 +1028,7 @@ int FlightClass::MoveUnit(CampaignTime time)
         {
             h = DirectionTo(ox, oy, nx, ny, x, y);
 
+            extern bool g_bUnitLogicFixes;
             if (h > 7)
             {
                 moving = 0;
@@ -1035,26 +1036,29 @@ int FlightClass::MoveUnit(CampaignTime time)
             }
 
             // This is kinda hacky - basically, limit change in direction to 45 deg per move
-            if (h > last_direction)
+            if (not g_bUnitLogicFixes or h <= 7)
             {
-                if (h - last_direction < 5)
+                if (h > last_direction)
                 {
-                    h = (last_direction + 1) bitand 0x07;
+                    if (h - last_direction < 5)
+                    {
+                        h = (last_direction + 1) bitand 0x07;
+                    }
+                    else
+                    {
+                        h = (last_direction + 7) bitand 0x07;
+                    }
                 }
-                else
+                else if (h < last_direction)
                 {
-                    h = (last_direction + 7) bitand 0x07;
-                }
-            }
-            else if (h < last_direction)
-            {
-                if (last_direction - h < 5)
-                {
-                    h = (last_direction + 7) bitand 0x07;
-                }
-                else
-                {
-                    h = (last_direction + 1) bitand 0x07;
+                    if (last_direction - h < 5)
+                    {
+                        h = (last_direction + 7) bitand 0x07;
+                    }
+                    else
+                    {
+                        h = (last_direction + 1) bitand 0x07;
+                    }
                 }
             }
 
@@ -1982,7 +1986,9 @@ int FlightClass::ChooseTarget()
         i = TheCampaign.SamMapSize;
     }
 
-    if (who == FalconLocalSession->GetTeam())
+    extern bool g_bAirDetectFixes;
+    if (who == FalconLocalSession->GetTeam() or
+        (g_bAirDetectFixes and GetRoE(who, FalconLocalSession->GetTeam(), ROE_AIR_ENGAGE) not_eq ROE_ALLOWED))
     {
         ix = 4;
     }
@@ -2269,9 +2275,17 @@ int FlightClass::ChooseTarget()
                                    &msg->dataBlock.edata[5]);
                     msg->dataBlock.edata[6] = ((Unit)e)->GetUnitAltitude();
                     LastawackWarning = SimLibElapsedTime;
-                    RequestIntercept(
-                        (Flight)this,
-                        enemy); //Cobra Let Awacs request Intercepts
+                    {
+                        extern int gAudit2D[16];
+                        extern bool g_bAirDetectFixes;
+                        if (g_bAirDetectFixes)
+                            RequestIntercept((Flight)e, who);
+                        else
+                        {
+                            gAudit2D[8]++;
+                            RequestIntercept((Flight)this, enemy); //Cobra Let Awacs request Intercepts
+                        }
+                    }
 
                     if (GetFlightController())
                     {

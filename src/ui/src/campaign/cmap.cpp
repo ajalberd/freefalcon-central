@@ -3113,6 +3113,10 @@ void C_Map::ShowCampaignOverlay(long which)
         Map_->PreparePalette(RGB(255, 80, 220));
         break;
 
+    case CAMP_OVERLAY_HUBS:
+        Map_->PreparePalette(RGB(40, 210, 255));
+        break;
+
     default:
         Map_->PreparePalette(RGB(48, 255, 48));
         break;
@@ -3185,9 +3189,10 @@ void C_Map::ShowCampaignOverlay(long which)
             {
                 const int t = o->GetType();
 
+                extern bool g_bSeparatedEconomy;
                 if (t not_eq TYPE_FACTORY and t not_eq TYPE_REFINERY and
-                    t not_eq TYPE_DEPOT and t not_eq TYPE_PORT and
-                    t not_eq TYPE_ARMYBASE)
+                    t not_eq TYPE_PORT and
+                    (g_bSeparatedEconomy or (t not_eq TYPE_DEPOT and t not_eq TYPE_ARMYBASE)))
                     continue;
 
                 GridIndex gx, gy;
@@ -3471,9 +3476,10 @@ void C_Map::ShowCampaignOverlay(long which)
             {
                 const int t = o->GetType();
 
+                extern bool g_bSeparatedEconomy;
                 if (t not_eq TYPE_FACTORY and t not_eq TYPE_REFINERY and
-                    t not_eq TYPE_DEPOT and t not_eq TYPE_PORT and
-                    t not_eq TYPE_ARMYBASE)
+                    t not_eq TYPE_PORT and
+                    (g_bSeparatedEconomy or (t not_eq TYPE_DEPOT and t not_eq TYPE_ARMYBASE)))
                     continue;
 
                 const long r = CampEffectiveOutput(o);
@@ -3491,9 +3497,10 @@ void C_Map::ShowCampaignOverlay(long which)
             {
                 const int t = o->GetType();
 
+                extern bool g_bSeparatedEconomy;
                 if (t not_eq TYPE_FACTORY and t not_eq TYPE_REFINERY and
-                    t not_eq TYPE_DEPOT and t not_eq TYPE_PORT and
-                    t not_eq TYPE_ARMYBASE)
+                    t not_eq TYPE_PORT and
+                    (g_bSeparatedEconomy or (t not_eq TYPE_DEPOT and t not_eq TYPE_ARMYBASE)))
                     continue;
 
                 const long r = CampEffectiveOutput(o);
@@ -3512,6 +3519,32 @@ void C_Map::ShowCampaignOverlay(long which)
                 StampOverlayDisc(overlay, w, h, px, py, 8 + share * 2,
                                  static_cast<BYTE>(1 + share));
             }
+        }
+    }
+    else if (which == CAMP_OVERLAY_HUBS)
+    {
+        // Depots (ground supply hubs, larger disc) and Army Bases (ground replacement hubs),
+        // tinted by intact status so players can see which enemy logistics hubs are still active.
+        VuListIterator it(AllObjList);
+
+        for (Objective o = GetFirstObjective(&it); o; o = GetNextObjective(&it))
+        {
+            const int t = o->GetType();
+            if (t not_eq TYPE_DEPOT and t not_eq TYPE_ARMYBASE)
+                continue;
+
+            const long st = o->GetObjectiveStatus();
+            if (st < 1)
+                continue;
+
+            GridIndex gx, gy;
+            o->GetLocation(&gx, &gy);
+            long px, py;
+            CampGridToOverlay(w, h, gx, gy, &px, &py);
+            long step = st * (CAMP_TINT_MAX - 1) / 100;
+            if (step > CAMP_TINT_MAX - 1) step = CAMP_TINT_MAX - 1;
+            const long rad = (t == TYPE_DEPOT) ? (10 + step) : (7 + step);
+            StampOverlayDisc(overlay, w, h, px, py, rad, static_cast<BYTE>(1 + step));
         }
     }
 

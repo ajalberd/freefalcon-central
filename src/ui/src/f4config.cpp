@@ -746,8 +746,26 @@ extern int g_nSupplyUseMult, g_nTurnMode;
 char g_strTeamOffenseBars[0x100] = ""; // campaign: per-team initiative an offensive needs, "T:BAR,T:BAR" (e.g. "1:40,2:40,3:40,5:30,6:15"); a team not listed uses CounterAttackInitiative. "TeamOffenseBars".
 bool g_bSupplyStocks = false; // campaign experiment: depots and army bases hold regional stocks of supply and fuel that battalions draw down and the national pool refills; they stop producing unless StoresProduce
 bool g_bStoresProduce = false; // campaign experiment (with SupplyStocks): depots and army bases keep producing into the pool as well
-int g_nProdCutTeam = 0; // campaign experiment: this team (1-7; 0 = none) makes ProdCutPct % of the supply its factories, ports and stores would. "ProdCutTeam".
+int g_nProdCutTeam = 0; // campaign experiment: this team (1-7; 0 = none; 8 = every team, supply and fuel) makes ProdCutPct % of the supply its factories, ports and stores would. "ProdCutTeam".
+extern int g_nZoc; // gndunit.cpp: ZoneOfControl
+extern int g_nTargetInRange; // gndunit.cpp: TargetInRange
+extern int g_nTeamSpotFire; // update.cpp: TeamSpotFire
+extern int g_nHoldReleaseKm; // gtm.cpp: HoldReleaseKm
+extern int g_nCaptureNextKm; // gtm.cpp: CaptureNextKm
+extern int g_nAdFollowFront; // gndunit.cpp: AdFollowFront
+extern bool g_bAttackersAttack; // gtm.cpp: AttackersAttack
+extern bool g_bSupportNoCapture; // gndunit.cpp: SupportNoCapture
+extern int g_nWeaponMaxAlt; // unit.cpp: WeaponMaxAlt
+extern bool g_bUnitLogicFixes; // unit.cpp: UnitLogicFixes
+extern bool g_bAirDetectFixes; // unit.cpp: AirDetectFixes
+bool g_bSupplyLogicFixes = false; // supply/find/battalio: fix replacement-pool deletion bug, FindNearestSupplySource team check, and ground fuel-to-supply leak. "SupplyLogicFixes".
+int g_nOffSupCheat = 1; // team.cpp: 0 = no StartOffensive supply/replacement top-up (stock 1). "OffSupCheat".
+bool g_bRailFixes = false; // railnet.cpp: supply trains don't steal aircraft FuelAvail, supply allied battalions at railhead, fix s==1 truncation. "RailFixes".
+bool g_bSeparatedEconomy = false; // supply.cpp: Factories/Ports produce only (no Depot/ArmyBase production, no free AUTOMATIC_SUPPLY at 0 prod); Depots gate ground supply delivery; Army Bases gate ground replacements. "SeparatedEconomy".
+float gSepDepotFracPub[8] = {1,1,1,1,1,1,1,1};
+float gSepArmyBaseFracPub[8] = {1,1,1,1,1,1,1,1};
 int g_nProdCutPct = 100; // campaign experiment: see ProdCutTeam. "ProdCutPct".
+bool g_bProdCutGndFuel = false; // campaign experiment: the cut team's ground units also get ProdCutPct % of their fuel top-up to supply. "ProdCutGndFuel".
 int g_nPortCargoHours = 0; // campaign experiment: a port or naval base produces supply only if one of its side's tankers, cargo or supply ships docked there in the last this-many hours, and then scaled by the share of those ships still afloat (a side that starts with none gets nothing from its ports); 0 = off. "PortCargoHours".
 bool g_bAirReinforcementFix = false; // campaign: an air squadron that arrives as a reinforcement joins the list the ATM tasks from (stock: never -- every air reinforcement sat idle all war), and one with no base gets its side's nearest carrier group, else airbase. "AirReinforcementFix".
 float g_fAirFuelDays = 0.0f; // campaign: 0 = stock (squadron fuel is tracked but never tested); D > 0 = a squadron holds D days of AirFuelRates fuel, is topped up from the national fuel pool at launch and builds no sortie when it still cannot cover two aircraft. "AirFuelDays".
@@ -772,6 +790,9 @@ bool g_bAlertScramble = false; // campaign: an alert flight may scramble against
 bool g_bInitTrueLosses = false; // campaign: initiative counts vehicles actually destroyed (stock: start minus current, which reinforcements hide)
 int g_nGtmCaptureMaxKm = 0; // campaign: capture targets farther than this many km are not offered to a battalion (0 = stock: any distance)
 bool g_bGtmCaptureBestScore = true; // campaign (Andrew 2026-10-05, campsim: capture trips median 45 -> 31 km, >100 km 15.4% -> 2.1%): like GtmCaptureNearest, but the best-scoring valid capture target within reach (the GTM's own target score), nearest on a tie
+bool g_bArtFollowFront = false; // campaign: artillery without a brigade follows the nearest friendly battalion in the fight (ArtFollowUnit, gndunit.cpp); off = stock
+bool g_bSupplyChargeFix = false; // campaign: a refused move step costs no supply, and firing keeps the fraction of its supply cost (unit.cpp); off = stock
+int g_nArtFollowKm = 0; // campaign: with ArtFollowFront, how far a gun looks for a friendly attack/defence to follow, km (0 = no limit)
 bool g_bGtmCaptureNearest = false; // campaign: a battalion sent to capture something beyond GtmCaptureMaxKm (60 if unset) attacks the nearest valid target instead
 int g_nCaptureInitiative = 5; // campaign: initiative points the captor takes from the loser per objective captured (stock 5)
 char g_strAlliedCounterTeams[0x100] = "6"; // campaign: teams that may use AlliedCounterattack / AlliedCapture, comma-separated team numbers (6 DPRK). "AlliedCounterTeams".
@@ -2034,6 +2055,15 @@ static ConfigOption<bool> BoolOpts[] = {
     {"AirliftRunway", &g_bAirliftRunway}, // 1 = no airlift credit for a landing at an airbase with no working runway
     {"AirliftNeed", &g_bAirliftNeed}, // 1 = airlift credit is capped by the need around the destination
     {"AirFuelAware", &g_bAirFuelAware}, // 1 = air tasking skips squadrons the air fuel model would refuse
+    {"ProdCutGndFuel", &g_bProdCutGndFuel}, // campaign experiment: see ProdCutTeam
+    {"SupportNoCapture", &g_bSupportNoCapture}, // campaign: artillery and air-defence battalions do not capture objectives
+    {"UnitLogicFixes", &g_bUnitLogicFixes}, // campaign: dead slots don't fire, reset Battalion ChooseTactic globals, DetectVs IsUnit guard, engineer bridge GetType, ship/flight waypoint arrival
+    {"AirDetectFixes", &g_bAirDetectFixes}, // campaign: CanDetect !IsEmitting returns 0, SamMapData alliance check, RequestIntercept arg order, CollectWeapons max_salvos loop fix
+    {"SupplyLogicFixes", &g_bSupplyLogicFixes}, // campaign: fix replacement-pool deletion bug, FindNearestSupplySource team check, ground no-fuel top-up
+    {"RailFixes", &g_bRailFixes}, // campaign: rail supply trains don't drain aircraft FuelAvail, supply allies, fix s==1 truncation
+    {"SeparatedEconomy", &g_bSeparatedEconomy}, // campaign: Factories/Ports produce only; Depots gate ground supply; Army Bases gate ground replacements
+    {"AttackersAttack", &g_bAttackersAttack}, // campaign: on the offensive, armour/mech battalions are not kept on secure/defend
+    {"GarrisonBlocks", &g_bGarrisonBlocks}, // campaign: 1 = an objective cannot change owner while a battalion of its owner stands on it
     {"AmmoPools", &g_bAmmoPools}, // campaign: 1 = missiles and heavy shells come from per-battalion pools refilled by supply
     {"ReplSplitFix", &g_bReplSplitFix}, // 1 = ground units always keep a share of the replacement pool
     {"SupplySplitShares", &g_bSupplySplitShares}, // 1 = ground and air get separate shares of the supply pool
@@ -2041,6 +2071,8 @@ static ConfigOption<bool> BoolOpts[] = {
     {"InitTrueLosses", &g_bInitTrueLosses}, // 1 = initiative counts real losses
     {"GtmCaptureBestScore", &g_bGtmCaptureBestScore}, // far capture orders re-pointed at the best-scoring target in reach
     {"GtmCaptureNearest", &g_bGtmCaptureNearest}, // far capture orders re-pointed at the nearest valid target
+    {"ArtFollowFront", &g_bArtFollowFront}, // 1 = artillery without a brigade moves into range of the nearest friendly battalion in the fight
+    {"SupplyChargeFix", &g_bSupplyChargeFix}, // 1 = refused move steps cost no supply; firing pays its fractional supply cost
     {"ReserveNoPullback", &g_bReserveNoPullback}, // 1 = idle front-line battalions are not pulled back as reserves
     {"GtmKeepCapture", &g_bGtmKeepCapture}, // 1 = attacking battalions keep their target while it stays valid
     {"SupplyExactLoss", &g_bSupplyExactLoss}, // 1 = small supply shipments are not rounded away on long roads
@@ -2407,6 +2439,12 @@ static ConfigOption<int> IntOpts[] = {
     {"RailCutTransloadPct", &g_nRailCutTransloadPct}, // Artscout - 2026: share of it that crosses
     {"RailTrackDetrainMin", &g_nRailTrackDetrainMin}, // Artscout - 2026: detrain minutes on open track
     {"ProdCutTeam", &g_nProdCutTeam}, // campaign experiment: team whose supply production is cut
+    {"AdFollowFront", &g_nAdFollowFront}, // campaign: mobile air defence with air reach up to this many km follows the front (0 = stock)
+    {"CaptureNextKm", &g_nCaptureNextKm}, // campaign: an attacker whose target fell takes the best capture target within this many km (0 = stock)
+    {"HoldReleaseKm", &g_nHoldReleaseKm}, // campaign: on the offensive, secure/defend holders with no enemy within this many km may attack (0 = stock)
+    {"TeamSpotFire", &g_nTeamSpotFire}, // campaign: 1 = a battalion may fire on a ground unit its side has spotted
+    {"TargetInRange", &g_nTargetInRange}, // campaign: 1 = a battalion targets an enemy it can shoot before a higher-scoring one out of range
+    {"ZoneOfControl", &g_nZoc}, // campaign: 1 = a moving battalion in weapon contact with an enemy battalion stops and fights
     {"ProdCutPct", &g_nProdCutPct}, // ... to this %
     {"SupplyUseMult", &g_nSupplyUseMult}, // campaign: battalion supply used moving and firing, x this
     {"TurnMode", &g_nTurnMode}, // campaign: 1 spent offensives release the other side, 4 offensives shared, 8 allied strike needs fit units (bits)
@@ -2448,6 +2486,7 @@ static ConfigOption<int> IntOpts[] = {
     {"BattalionReinforceFix", &g_nBattalionReinforceFix},
     {"GtmReservesPerCycle", &g_nGtmReservesPerCycle}, // reserve units the ground AI moves up per cycle (stock 1)
     {"GtmCaptureMaxKm", &g_nGtmCaptureMaxKm}, // capture targets beyond this distance are not offered (0 = stock)
+    {"ArtFollowKm", &g_nArtFollowKm}, // with ArtFollowFront: how far a gun looks for a unit to follow (0 = no limit)
     {"CaptureInitiative", &g_nCaptureInitiative}, // initiative per captured objective (stock 5)
     {"AlliedCounterMin", &g_nAlliedCounterMin}, // allied battalions at the front that start a counteroffensive
     {"AlliedCounterRestHours", &g_nAlliedCounterRestH}, // hours between allied counteroffensives
@@ -2463,6 +2502,8 @@ static ConfigOption<int> IntOpts[] = {
     {"AmmoWeight", &g_nAmmoWeight}, // campaign (AmmoPools): supply need per empty pool, % of the unit's vehicles
     {"SimToGridFix", &g_nSimToGridFix}, // campaign: 1 = floor the sim->grid conversion (ground units can move again), 0 = old rounding
     {"OffFuelCheat", &g_nOffFuelCheat}, // campaign: 1 = a ground offensive sets the fuel pools (stock), 0 = it does not
+    {"OffSupCheat", &g_nOffSupCheat}, // campaign: 1 = a ground offensive tops up supply/replacements (stock), 0 = it does not
+    {"WeaponMaxAlt", &g_nWeaponMaxAlt}, // campaign: 0 = stock, 1 = ground/naval weapons respect WCD MaxAlt vs flights, 2 = except ARO_GA (CAS/BAI/SAD/INT) diving into AAA/MANPADS
     {"RwrFont", &g_nRwrFont}, // Artscout - 2026 (RWR): -1 = one size below the MFD font, else 0..3
     {"CanopyAttenuation", &g_nCanopyAttenuation}, // Artscout - 2026: extra dB of canopy muffling, 0 = off
     {"PadlockBoxSize", &g_nPadlockBoxSize},

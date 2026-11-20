@@ -20,6 +20,11 @@
 #include <stdarg.h>
 
 #include "f4find.h"
+
+int g_nArtGunTrace = 0; // artgun=1: ARTGUN per-gun lines in the artillery census
+
+struct FightCell { int shots, losses; long sx, sy, n; }; // same layout as unit.cpp's (viewer fights layer)
+extern std::map<long, FightCell> gFightCells;
 #include "vehicle.h" // GetVehicleName (AIRUSE)
 #include "campaign.h"
 #include "camplib.h"
@@ -694,6 +699,213 @@ static void GtmLog(int hour)
 
                 prevArt[t] = gArtSupDiag[t];
             }
+        }
+
+        // ARTCALL (every 6 h): per team, odds of its battalions when shot at (<10, 10-19, 20-39, 40+, already supported) and
+        // what their support calls found (calls, artillery sent, no fire-support battalion near, near but out of reach, CAS asked)
+        {
+            extern int gArtOddsHist[8][5];
+            extern int gArtReqOut[8][5];
+            static int prevOH[8][5], prevRO[8][5];
+
+            for (int t = 1; t < 8; t++)
+            {
+                int oh[5], ro[5], any = 0;
+
+                for (int k = 0; k < 5; k++)
+                {
+                    oh[k] = gArtOddsHist[t][k] - prevOH[t][k], prevOH[t][k] = gArtOddsHist[t][k];
+                    ro[k] = gArtReqOut[t][k] - prevRO[t][k], prevRO[t][k] = gArtReqOut[t][k];
+                    any += oh[k] + ro[k];
+                }
+
+                extern int gArtFollowDiag[8][4];
+                static int prevAF[8][4];
+                int af[4];
+
+                for (int k = 0; k < 4; k++)
+                    af[k] = gArtFollowDiag[t][k] - prevAF[t][k], prevAF[t][k] = gArtFollowDiag[t][k];
+
+                if (af[0] + af[1] + af[2])
+                    printf("ARTFOLLOW h=%d team %d: guns moved to support a friendly battalion %d times, nothing to follow %d | "
+                           "could not advance %d times (stock: back to the GTM post; with the hold: stay), destination moved %d km in all (last 6 h)\n",
+                           hour, t, af[0], af[1], af[2], af[3]);
+
+                if (any)
+                    printf("ARTCALL h=%d team %d: shot at with odds <10 %d, 10-19 %d, 20-39 %d, 40+ %d, already supported %d | "
+                           "calls %d: artillery sent %d, none near %d, near but out of reach %d, CAS asked %d (last 6 h)\n",
+                           hour, t, oh[0], oh[1], oh[2], oh[3], oh[4], ro[0], ro[1], ro[2], ro[3], ro[4]);
+
+                extern int gArtReach[8][10];
+                static int prevAR[8][10];
+                int ar[10];
+
+                for (int k = 0; k < 10; k++)
+                    ar[k] = gArtReach[t][k] - prevAR[t][k], prevAR[t][k] = gArtReach[t][k];
+
+                if (ar[0])
+                    printf("ARTREACH h=%d team %d: %d calls with no gun in reach | nearest gun <10 km %d, 10-20 %d, 20-40 %d, >40 %d, mean %.1f km, "
+                           "its range vs the target %.1f km | within that range but hit chance 0: %d | nearest gun busy %d | target moving %d (last 6 h)\n",
+                           hour, t, ar[0], ar[1], ar[2], ar[3], ar[4], (double)ar[6] / ar[0], (double)ar[7] / ar[0], ar[5], ar[8], ar[9]);
+            }
+        }
+
+        // ARTPOS (every 24 h): per team, live fire-support battalions: engaged, moving, orders, and distance to the nearest
+        // enemy ground battalion (within their own reach vs tracked targets, within 2x, beyond), mean km, mean supply
+        if (hour % 6 == 0)
+        {
+            std::vector<Unit> enemyGround;
+            VuListIterator eit(AllUnitList);
+
+            for (Unit u = GetFirstUnit(&eit); u; u = GetNextUnit(&eit))
+                if (u->IsBattalion() && !u->IsDead() && u->GetDomain() == DOMAIN_LAND)
+                    enemyGround.push_back(u);
+
+            for (int t = 1; t < 8; t++)
+            {
+                int n = 0, eng = 0, mov = 0, inReach = 0, in2x = 0, beyond = 0, ord[4] = {0, 0, 0, 0}, nreach = 0;
+                double sumd = 0, sumsup = 0, sumreach = 0;
+                VuListIterator ait(AllUnitList);
+
+                for (Unit u = GetFirstUnit(&ait); u; u = GetNextUnit(&ait))
+                {
+                    if (!u->IsBattalion() || u->IsDead() || u->GetTeam() != t || u->GetUnitNormalRole() != GRO_FIRESUPPORT)
+                        continue;
+
+                    GridIndex x, y, ex, ey;
+                    u->GetLocation(&x, &y);
+                    float best = 1e9F;
+
+                    for (Unit e : enemyGround)
+                        if (GetRoE(t, e->GetTeam(), ROE_GROUND_FIRE) == ROE_ALLOWED)
+                        {
+                            e->GetLocation(&ex, &ey);
+                            const float d = Distance(x, y, ex, ey);
+
+                            if (d < best)
+                                best = d;
+                        }
+
+                    const int reach = u->GetAproxWeaponRange(Tracked);
+                    const int o = u->GetUnitOrders();
+                    n++, eng += u->Engaged() != 0, mov += u->Moving() != 0;
+                    ord[o == GORD_RESERVE ? 0 : (o == GORD_CAPTURE || o == GORD_SECURE) ? 1 : o == GORD_DEFEND ? 2 : 3]++;
+                    sumsup += u->GetUnitSupply();
+
+                    if (reach > 0)
+                        nreach++, sumreach += reach;
+
+                    if (best < 1e8F)
+                    {
+                        sumd += best;
+                        (best <= reach ? inReach : best <= 2 * reach ? in2x : beyond)++;
+                    }
+                }
+
+                // where the guns stand vs the front, how far from their own objective, and the team's artillery sites
+                {
+                    int sites = 0, sitesNear = 0, atFront = 0;
+                    double sumFront = 0, sumObj = 0;
+                    VuListIterator bit(AllUnitList);
+
+                    for (Unit u = GetFirstUnit(&bit); u; u = GetNextUnit(&bit))
+                    {
+                        if (!u->IsBattalion() || u->IsDead() || u->GetTeam() != t || u->GetUnitNormalRole() != GRO_FIRESUPPORT)
+                            continue;
+
+                        GridIndex x, y, ox, oy;
+                        u->GetLocation(&x, &y);
+                        const float f = DistanceToFront(x, y);
+                        sumFront += f, atFront += f <= u->GetAproxWeaponRange(Tracked);
+
+                        // ARTGUN (artgun=1): one line per gun, every 6 h -- where it is, where it is told to go, whom it follows
+                        extern int g_nArtGunTrace;
+
+                        if (g_nArtGunTrace)
+                        {
+                            GridIndex dx, dy;
+                            u->GetUnitDestination(&dx, &dy);
+                            const bool hasDest = dx >= 0 && dy >= 0;
+                            extern Unit ArtFollowUnit(Battalion e);
+                            Unit fo = ArtFollowUnit((Battalion)u);
+                            GridIndex fx = 0, fy = 0;
+
+                            if (fo)
+                                fo->GetLocation(&fx, &fy);
+
+                            printf("ARTGUN h=%d team %d id %lu: front %.0f km, orders %d tactic %d moving %d engaged %d supply %d | dest %s front %.0f km, %.0f km away, temp %d | wp %d | "
+                                   "follows %lu: front %.0f km, %.0f km away, owner %d | at %d,%d\n",
+                                   hour, t, (unsigned long)u->Id().num_, f, u->GetUnitOrders(), u->GetUnitTactic(), u->Moving() != 0, u->Engaged() != 0, u->GetUnitSupply(),
+                                   hasDest ? "yes" : "no", hasDest ? DistanceToFront(dx, dy) : -1.0F, hasDest ? Distance(x, y, dx, dy) : -1.0F,
+                                   u->TempDest() != 0, u->GetCurrentUnitWP() != NULL,
+                                   fo ? (unsigned long)fo->Id().num_ : 0UL, fo ? DistanceToFront(fx, fy) : -1.0F, fo ? Distance(x, y, fx, fy) : -1.0F, fo ? fo->GetTeam() : -1, (int)x, (int)y);
+                        }
+
+                        Objective o = u->GetUnitObjective();
+
+                        if (o)
+                            o->GetLocation(&ox, &oy), sumObj += Distance(x, y, ox, oy);
+                    }
+
+                    VuListIterator oit(AllObjList);
+
+                    for (Objective o = GetFirstObjective(&oit); o; o = GetNextObjective(&oit))
+                        if (o->ArtillerySite() && o->GetTeam() == t)
+                        {
+                            GridIndex ox, oy;
+                            o->GetLocation(&ox, &oy);
+                            sites++, sitesNear += DistanceToFront(ox, oy) <= 17.0F;
+                        }
+
+                    if (n)
+                        printf("ARTFRONT h=%d team %d: guns mean %.1f km from the front, %d within their reach of it, mean %.1f km from their objective | "
+                               "artillery sites owned %d, within 17 km of the front %d\n",
+                               hour, t, sumFront / n, atFront, sumObj / n, sites, sitesNear);
+                }
+
+                if (n)
+                    printf("ARTPOS h=%d team %d: %d fire-support battalions, %d engaged, %d moving | orders reserve %d, capture/secure %d, defend %d, other %d | "
+                           "nearest enemy: within reach %d, within 2x %d, beyond %d, mean %.1f km (mean reach %.1f km) | mean supply %.0f\n",
+                           hour, t, n, eng, mov, ord[0], ord[1], ord[2], ord[3], inReach, in2x, beyond, sumd / n, nreach ? sumreach / nreach : 0.0, sumsup / n);
+            }
+        }
+
+        // SUPACCT (every 24 h): per team, fire-support vs other land battalions alive now, per battalion over the last 24 h:
+        // supply % points used moving, waiting, firing; received; diverted into ammo pools; grid steps moved; mean supply now
+        if (hour % 24 == 0)
+        {
+            extern float gSupAcct[][7];
+            static float prevAcct[MAX_CAMP_ENTITIES][7];
+
+            for (int t = 1; t < 8; t++)
+            {
+                double s[2][7] = {{0}}, sup[2] = {0, 0};
+                int n[2] = {0, 0};
+                VuListIterator ait(AllUnitList);
+
+                for (Unit u = GetFirstUnit(&ait); u; u = GetNextUnit(&ait))
+                {
+                    const int id = u->GetCampID();
+
+                    if (!u->IsBattalion() || u->IsDead() || u->GetTeam() != t || u->GetDomain() != DOMAIN_LAND || id < 0 || id >= MAX_CAMP_ENTITIES)
+                        continue;
+
+                    const int c = u->GetUnitNormalRole() == GRO_FIRESUPPORT ? 0 : 1;
+                    n[c]++, sup[c] += u->GetUnitSupply();
+
+                    for (int k = 0; k < 7; k++)
+                        s[c][k] += gSupAcct[id][k] - prevAcct[id][k];
+                }
+
+                for (int c = 0; c < 2; c++)
+                    if (n[c])
+                        printf("SUPACCT h=%d team %d %s: %d battalions, per battalion last 24 h -- moving %.1f, waiting %.1f, firing %.1f, "
+                               "received %.1f, into ammo pools %.1f | %.0f km moved, %.0f steps refused | supply now %.0f\n",
+                               hour, t, c ? "other" : "artillery", n[c], s[c][0] / n[c], s[c][1] / n[c], s[c][2] / n[c], s[c][3] / n[c],
+                               s[c][4] / n[c], s[c][5] / n[c], s[c][6] / n[c], sup[c] / n[c]);
+            }
+
+            memcpy(prevAcct, gSupAcct, sizeof(prevAcct));
         }
 
         // AMMOTYPE (every 24 h): per team and unit class (Name in the .UCD, e.g. Armor, Artillery, Air Defense) and pool:
@@ -1419,6 +1631,20 @@ static void CapOrderHook(BattalionClass *u, int oldOrders, int newOrders, VU_ID 
 
     if (t != 2 && t != 6)
         return;
+
+    // CAPSECT: capture orders given, by the band of the objective (Korea x bands)
+    if (newOrders == GORD_CAPTURE)
+    {
+        extern double gCapSect[8][3][4];
+        Objective no = (Objective)vuDatabase->Find(oid);
+
+        if (no && (oldOrders != GORD_CAPTURE || u->GetUnitObjective() != no))
+        {
+            GridIndex x, y;
+            no->GetLocation(&x, &y);
+            gCapSect[t][x < 400 ? 0 : x < 470 ? 1 : 2][2] += 1;
+        }
+    }
 
     unsigned id = u->Id().num_;
     LastSetter ls = {caller, newOrders};
@@ -2853,6 +3079,24 @@ static void TimelineFrame(CampaignTime startTime)
         TlPrintf("]");
     }
 
+    // fights since the last frame: [x km, y km, kind (0 artillery, 1 ground, 2 air, 3 naval), shooting team, shots, losses,
+    // mean shooter x km, mean shooter y km], per 4 km target cell (unit.cpp gFightCells)
+    {
+        TlPrintf("],\"fx\":[");
+        int first = 1;
+
+        for (auto &kv : gFightCells)
+        {
+            const long k = kv.first;
+            const FightCell &c = kv.second;
+            TlPrintf("%s[%ld,%ld,%ld,%ld,%d,%d,%ld,%ld]", first ? "" : ",", ((k >> 20) & 0xFFF) * 4 + 2, ((k >> 8) & 0xFFF) * 4 + 2,
+                     (k >> 4) & 15, k & 15, c.shots, c.losses, c.n ? c.sx / c.n : 0, c.n ? c.sy / c.n : 0);
+            first = 0;
+        }
+
+        gFightCells.clear();
+    }
+
     TlPrintf("],\"ev\":[");
 
     for (int i = 1, f = 0; i < CE_Events && i < 64; i++)
@@ -2905,6 +3149,695 @@ static int gAbHeal[NUM_TEAMS];
 static int gCrashTest;
 // noend=1 -- keep simulating after the engine declares the campaign over (crash hunting)
 static int gNoEnd;
+// startfill=PCT (default 100) -- at the start every battalion's ammo pools hold PCT % and its supply is PCT % of what the save gives
+static int gStartFill = 100;
+
+static void ApplyStartFill()
+{
+    extern bool g_bAmmoPools;
+    extern float gAmmoDef[][2];
+
+    if (gStartFill == 100)
+        return;
+
+    int n = 0;
+    double before = 0, after = 0;
+    VuListIterator it(AllUnitList);
+
+    for (Unit u = GetFirstUnit(&it); u; u = GetNextUnit(&it))
+    {
+        const int id = u->GetCampID();
+
+        if (!u->IsBattalion() || u->IsDead() || id < 0 || id >= MAX_CAMP_ENTITIES)
+            continue;
+
+        if (g_bAmmoPools)
+            gAmmoDef[id][0] = gAmmoDef[id][1] = (float)(100 - gStartFill);
+
+        before += u->GetUnitSupply();
+        u->SetUnitSupply(u->GetUnitSupply() * gStartFill / 100);
+        after += u->GetUnitSupply();
+        n++;
+    }
+
+    printf("STARTFILL %d%%: %d battalions, pools %s, mean supply %.1f -> %.1f\n", gStartFill, n, g_bAmmoPools ? "set" : "off (ammopools=0)",
+           n ? before / n : 0.0, n ? after / n : 0.0);
+}
+
+// RUNOUT (scan every hour, print every 24 h): per team and unit class (Name in the .UCD), for every battalion ever seen: the first hour
+// its missile / shell pool was empty and its supply fell below 50 (no offensive orders), to 30 or less, to 10 or less. A battalion
+// that dies keeps what it reached. "now" columns count living battalions only.
+static struct RunOutRec
+{
+    VU_ID vid;
+    unsigned char team;
+    char cls[24];
+    bool pool[2], alive;
+    short first[5]; // hour + 1, 0 = never: missile empty, shell empty, supply < 50, <= 30, <= 10
+    float left[2];
+    int supply;
+} gRunOut[MAX_CAMP_ENTITIES];
+
+// FIRECOST (scan every hour, print every 24 h): per team and unit class, per living battalion over the last 24 h: hours engaged,
+// salvos at ground and at aircraft, rounds and lbs fired and what share of the battalion's carried load (every weapon listed for
+// its vehicles, times the vehicles it has) that is, and the supply % it was charged for firing.
+static float gFireCap[MAX_CAMP_ENTITIES], gFireMov[MAX_CAMP_ENTITIES]; // hours on capture orders / moving
+static float gFireContact[MAX_CAMP_ENTITIES], gFirePrev[MAX_CAMP_ENTITIES][16];
+
+static void FireCostScan(int hour)
+{
+    extern float gFireAcct[][16];
+    static VU_ID ids[MAX_CAMP_ENTITIES];
+
+    struct Row { int n; double contact, gs, as, rounds, lbs, carR, carL, sup, dc, dce, dcf, pk, pin, plost, pkm, anyin, miss, nkm, nn, cap, mov; };
+    std::map<std::string, Row> rows[8];
+    const bool print = hour > 0 && hour % 24 == 0;
+
+    // FIREMAX (hour 0 only): the upper bound -- one full salvo at a tank target 1 km away (stock weapon choice, default damage
+    // modifiers) at full supply and full pools, as CollectWeapons would size and charge it, on every combat check of a day
+    // (FIRECOST counts 720). Per team and class: vehicles, rounds per salvo, supply % per salvo and hours of continuous fire to 0%,
+    // pooled rounds per salvo against the pool and minutes to empty it.
+    if (hour == 0)
+    {
+        extern int g_nSupplyUseMult;
+        float AmmoPoolRounds(UnitClass * u, int p);
+        int AmmoPoolOf(int wid);
+        struct Mx { int n; double veh, rounds, cost, pool[2], load[2], over255; };
+        std::map<std::string, Mx> mx[8];
+        VuListIterator mit(AllUnitList);
+
+        for (Unit u = GetFirstUnit(&mit); u; u = GetNextUnit(&mit))
+        {
+            UnitClassDataType *uc = u->GetUnitClassData();
+
+            if (!u->IsBattalion() || u->IsDead() || !uc)
+                continue;
+
+            double rounds = 0, total = 0, pr[2] = {0, 0};
+            bool over = false;
+
+            for (int i = 0; i < VEHICLE_GROUPS_PER_UNIT; i++)
+            {
+                VehicleClassDataType *vc = uc->VehicleType[i] ? GetVehicleClassData(uc->VehicleType[i]) : NULL;
+
+                if (!vc)
+                    continue;
+
+                for (int h = 0; h < HARDPOINT_MAX; h++)
+                    if (vc->Weapons[h] < 255)
+                        total += vc->Weapons[h];
+
+                const int k = u->GetNumVehicles(i);
+                int hp = 0;
+                const int bw = k > 0 ? u->GetBestVehicleWeapon(i, DefaultDamageMods, Tracked, 1, &hp) : 0;
+
+                if (bw <= 0)
+                    continue;
+
+                const double r = (double)k * GetWeaponFireRate(bw);
+                rounds += r, over |= r > 255;
+                const int p = AmmoPoolOf(bw);
+
+                if (p >= 0)
+                    pr[p] += r;
+            }
+
+            Mx &m = mx[u->GetTeam() % 8][uc->Name];
+
+            if (!m.n)
+                memset(&m, 0, sizeof(m));
+
+            m.n++, m.veh += u->GetTotalVehicles(), m.rounds += rounds, m.over255 += over;
+            m.cost += total > 0 ? 100.0 * rounds / total * g_nSupplyUseMult : 0.0;
+
+            for (int p = 0; p < 2; p++)
+                m.pool[p] += pr[p], m.load[p] += AmmoPoolRounds(u, p);
+        }
+
+        for (int t = 1; t < 8; t++)
+            for (auto &kv : mx[t])
+            {
+                const Mx &m = kv.second;
+                const double n = m.n, c = m.cost / n;
+                printf("FIREMAX team %d %-20s battalions %3d, vehicles %5.1f | full salvo %6.1f rounds, supply %6.2f%% per salvo -> 0%% after %5.1f h "
+                       "of fire on every check (%5.0f%% a day) | missiles %5.1f per salvo of %6.1f (%4.0f min to empty) | shells %6.1f per salvo of %7.1f (%4.0f min to empty) | salvo over 255: %.0f\n",
+                       t, kv.first.c_str(), m.n, m.veh / n, m.rounds / n, c, c > 0 ? 100.0 / c * 2.0 / 60.0 : 0.0, c * 720.0,
+                       m.pool[0] / n, m.load[0] / n, m.pool[0] > 0 ? m.load[0] / m.pool[0] * 2.0 : 0.0,
+                       m.pool[1] / n, m.load[1] / n, m.pool[1] > 0 ? m.load[1] / m.pool[1] * 2.0 : 0.0, m.over255);
+            }
+
+        fflush(stdout);
+    }
+
+    VuListIterator it(AllUnitList);
+
+    for (Unit u = GetFirstUnit(&it); u; u = GetNextUnit(&it))
+    {
+        const int id = u->GetCampID();
+        UnitClassDataType *uc = u->GetUnitClassData();
+
+        if (!u->IsBattalion() || u->IsDead() || id < 0 || id >= MAX_CAMP_ENTITIES || !uc)
+            continue;
+
+        if (!(ids[id] == u->Id()))
+        {
+            ids[id] = u->Id(), gFireContact[id] = 0;
+
+            for (int k = 0; k < 16; k++)
+                gFirePrev[id][k] = gFireAcct[id][k];
+        }
+
+        if (u->Engaged())
+            gFireContact[id] += 1.0F;
+
+        if (u->GetUnitOrders() == GORD_CAPTURE)
+            gFireCap[id] += 1.0F;
+
+        if (u->Moving())
+            gFireMov[id] += 1.0F;
+
+        if (!print)
+            continue;
+
+        double carR = 0, carL = 0;
+
+        for (int i = 0; i < VEHICLE_GROUPS_PER_UNIT; i++)
+        {
+            const int k = u->GetNumVehicles(i);
+            VehicleClassDataType *vc = k > 0 && uc->VehicleType[i] ? GetVehicleClassData(uc->VehicleType[i]) : NULL;
+
+            for (int h = 0; vc && h < HARDPOINT_MAX; h++)
+                if (vc->Weapon[h] > 0 && vc->Weapons[h] > 0 && vc->Weapons[h] < 255)
+                    carR += (double)k * vc->Weapons[h], carL += (double)k * vc->Weapons[h] * WeaponDataTable[vc->Weapon[h]].Weight;
+        }
+
+        const int t = u->GetTeam() % 8;
+        Row &w = rows[t][uc->Name];
+
+        if (!w.n)
+            memset(&w, 0, sizeof(w));
+
+        w.n++, w.contact += gFireContact[id], w.carR += carR, w.carL += carL;
+        w.gs += gFireAcct[id][0] - gFirePrev[id][0], w.as += gFireAcct[id][1] - gFirePrev[id][1];
+        w.rounds += gFireAcct[id][2] - gFirePrev[id][2], w.lbs += gFireAcct[id][3] - gFirePrev[id][3];
+        w.sup += gFireAcct[id][4] - gFirePrev[id][4];
+        w.dc += gFireAcct[id][5] - gFirePrev[id][5], w.dce += gFireAcct[id][6] - gFirePrev[id][6], w.dcf += gFireAcct[id][7] - gFirePrev[id][7];
+        w.pk += gFireAcct[id][8] - gFirePrev[id][8], w.pin += gFireAcct[id][9] - gFirePrev[id][9];
+        w.plost += gFireAcct[id][10] - gFirePrev[id][10], w.pkm += gFireAcct[id][11] - gFirePrev[id][11];
+        w.anyin += gFireAcct[id][12] - gFirePrev[id][12], w.miss += gFireAcct[id][13] - gFirePrev[id][13];
+        w.nkm += gFireAcct[id][14] - gFirePrev[id][14], w.nn += gFireAcct[id][15] - gFirePrev[id][15];
+        w.cap += gFireCap[id], w.mov += gFireMov[id];
+        gFireCap[id] = gFireMov[id] = 0;
+
+        gFireContact[id] = 0;
+
+        for (int k = 0; k < 16; k++)
+            gFirePrev[id][k] = gFireAcct[id][k];
+    }
+
+    if (!print)
+        return;
+
+    for (int t = 1; t < 8; t++)
+        for (auto &kv : rows[t])
+        {
+            const Row &w = kv.second;
+            const double n = w.n;
+            printf("FIRECOST h=%d team %d %-20s battalions %3d | per battalion, last 24 h: engaged %4.1f h, salvos ground %5.1f air %5.1f, "
+                   "rounds %7.0f (%5.2f%% of %6.0f carried), lbs %8.0f (%5.2f%% of %8.0f carried), supply charged %5.2f%% | combat checks %5.0f, with a ground target %5.0f, fought it %5.0f | target picks %5.0f, in weapon range %3.0f%%, then cleared by an air target %3.0f%%, mean %4.1f km | some enemy in range %3.0f%%, picked one out of range then %3.0f%%, nearest enemy %4.1f km | capture orders %4.1f h, moving %4.1f h\n",
+                   hour, t, kv.first.c_str(), w.n, w.contact / n, w.gs / n, w.as / n, w.rounds / n, w.carR > 0 ? 100.0 * w.rounds / w.carR : 0.0,
+                   w.carR / n, w.lbs / n, w.carL > 0 ? 100.0 * w.lbs / w.carL : 0.0, w.carL / n, w.sup / n, w.dc / n, w.dce / n, w.dcf / n, w.pk / n, w.pk > 0 ? 100.0 * w.pin / w.pk : 0.0, w.pk > 0 ? 100.0 * w.plost / w.pk : 0.0, w.pk > 0 ? w.pkm / w.pk : 0.0, w.pk > 0 ? 100.0 * w.anyin / w.pk : 0.0, w.pk > 0 ? 100.0 * w.miss / w.pk : 0.0, w.nn > 0 ? w.nkm / w.nn : 0.0, w.cap / n, w.mov / n);
+        }
+
+    fflush(stdout);
+}
+
+int gLinkDump = 0; // linkdump=1: OBJLINKS at hour 0
+
+// CAPDEF (scan every hour, print every 24 h): objectives that changed owner in the last hour, per new owner: how far the old owner's
+// nearest battalion (any role but air defence) was, and the new owner's nearest -- were captures fought for or walked into?
+static void CapDefScan(int hour)
+{
+    static std::map<int, int> owner;
+    static int cnt[8][7]; // per new owner: captures, defender <2 km, 2-5, 5-10, 10-20, >20, sum of defender km (x10)
+    static double attKm[8];
+    std::vector<Unit> bns;
+    VuListIterator uit(AllUnitList);
+
+    for (Unit u = GetFirstUnit(&uit); u; u = GetNextUnit(&uit))
+        if (u->IsBattalion() && !u->IsDead() && u->GetUnitNormalRole() != GRO_AIRDEFENSE)
+            bns.push_back(u);
+
+    // ADPOS (hour 0 and every 24 h): per team and class of air-defence battalion: count, immobile (NoMove), orders AIRDEFENSE, km to the
+    // front (DistanceToFront), within 20 km of the front, moved since the last print, and air / ground salvos in the last 24 h (FIRECOST)
+    if (hour % 24 == 0)
+    {
+        extern float gFireAcct[][16];
+        static float lastX[MAX_CAMP_ENTITIES], lastY[MAX_CAMP_ENTITIES], lastAS[MAX_CAMP_ENTITIES], lastGS[MAX_CAMP_ENTITIES];
+        struct Ad { int n, still, ordAD, nearF, moved, r5, r10, r20, rbig, follow; double km, as, gs; };
+        std::map<std::string, Ad> ad[8];
+        VuListIterator ait(AllUnitList);
+
+        for (Unit u = GetFirstUnit(&ait); u; u = GetNextUnit(&ait))
+        {
+            UnitClassDataType *uc = u->GetUnitClassData();
+            const int id = u->GetCampID();
+
+            if (!u->IsBattalion() || u->IsDead() || !uc || u->GetUnitNormalRole() != GRO_AIRDEFENSE || id < 0 || id >= MAX_CAMP_ENTITIES)
+                continue;
+
+            GridIndex x, y;
+            u->GetLocation(&x, &y);
+            Ad &a = ad[u->GetTeam() % 8][uc->Name];
+
+            if (!a.n)
+                memset(&a, 0, sizeof(a));
+
+            const float f = DistanceToFront(x, y);
+            a.n++, a.still += u->GetMovementType() == NoMove, a.ordAD += u->GetUnitOrders() == GORD_AIRDEFENSE;
+            a.km += f, a.nearF += f <= 20.0F;
+            {
+                bool AdFollower(Unit u);
+                const int rr = u->GetAproxWeaponRange(LowAir);
+                a.r5 += rr <= 5, a.r10 += rr > 5 && rr <= 10, a.r20 += rr > 10 && rr <= 20, a.rbig += rr > 20, a.follow += AdFollower(u);
+            }
+            a.moved += hour > 0 && (fabs(lastX[id] - x) + fabs(lastY[id] - y)) >= 1.0F;
+            a.as += gFireAcct[id][1] - lastAS[id], a.gs += gFireAcct[id][0] - lastGS[id];
+            lastX[id] = x, lastY[id] = y, lastAS[id] = gFireAcct[id][1], lastGS[id] = gFireAcct[id][0];
+        }
+
+        for (int t = 1; t < 8; t++)
+            for (auto &kv : ad[t])
+            {
+                const Ad &a = kv.second;
+                printf("ADPOS h=%d team %d %-14s battalions %3d, immobile %3d, on air-defence orders %3d | km to the front %5.1f, within 20 km %3d | "
+                       "moved in 24 h %3d | salvos per battalion in 24 h: air %5.1f ground %4.1f | air reach <=5 km %d, 5-10 %d, 10-20 %d, >20 %d | "
+                       "following the front %d\n",
+                       hour, t, kv.first.c_str(), a.n, a.still, a.ordAD, a.km / a.n, a.nearF, a.moved, a.as / a.n, a.gs / a.n, a.r5, a.r10, a.r20,
+                       a.rbig, a.follow);
+            }
+    }
+
+    // CLOSEPAIR (hourly, printed daily): pairs of enemy battalions (any role) within 2 km of each other -- is either engaged, does
+    // either target the other, is either moving, is one of them fire support / air defence
+    {
+        static int cp[8]; // pairs, within 1 km, either engaged, both engaged, a targets b or b targets a, either moving, one is FS/AD, pairs where neither engaged and both manoeuvre
+        static int days = 0;
+        (void)days;
+
+        for (size_t i = 0; i < bns.size(); i++)
+            for (size_t j = i + 1; j < bns.size(); j++)
+            {
+                Unit a = bns[i], b = bns[j];
+
+                if (GetRoE(a->GetTeam(), b->GetTeam(), ROE_GROUND_FIRE) != ROE_ALLOWED)
+                    continue;
+
+                GridIndex ax, ay, bx, by;
+                a->GetLocation(&ax, &ay);
+                b->GetLocation(&bx, &by);
+                const float d = Distance(ax, ay, bx, by);
+
+                if (d > 2.0F)
+                    continue;
+
+                const bool ae = a->Engaged(), be = b->Engaged();
+                const bool sup = a->GetUnitNormalRole() == GRO_FIRESUPPORT || b->GetUnitNormalRole() == GRO_FIRESUPPORT;
+                cp[0]++, cp[1] += d <= 1.0F, cp[2] += ae || be, cp[3] += ae && be;
+                cp[4] += (a->GetTargetID() == b->Id()) || (b->GetTargetID() == a->Id());
+                cp[5] += a->Moving() || b->Moving(), cp[6] += sup, cp[7] += !ae && !be && !sup;
+            }
+
+        if (hour > 0 && hour % 24 == 0)
+        {
+            printf("CLOSEPAIR h=%d: enemy battalion pairs within 2 km (hourly samples, 24 h) %d, within 1 km %d | either engaged %d, both %d | one targets the other %d | "
+                   "either moving %d | one is artillery %d | neither engaged, no artillery %d\n",
+                   hour, cp[0], cp[1], cp[2], cp[3], cp[4], cp[5], cp[6], cp[7]);
+            memset(cp, 0, sizeof(cp));
+        }
+    }
+
+    // OBJLINKS (hour 0, linkdump=1): the objective network -- id, x, y, owner, type, then each neighbour id and its tracked/foot cost
+    {
+        extern int gLinkDump;
+
+        if (hour == 0 && gLinkDump)
+        {
+            VuListIterator lit(AllObjList);
+
+            for (Objective o = GetFirstObjective(&lit); o; o = GetNextObjective(&lit))
+            {
+                GridIndex x, y;
+                o->GetLocation(&x, &y);
+                printf("OBJLINKS %d %d %d %d %d :", o->GetCampID(), (int)x, (int)y, (int)o->GetOwner(), (int)o->GetType());
+
+                for (int n = 0; n < o->NumLinks(); n++)
+                {
+                    Objective nb = o->GetNeighbor(n);
+
+                    if (nb)
+                        printf(" %d/%.0f/%.0f", nb->GetCampID(), o->GetNeighborCost(n, Tracked), o->GetNeighborCost(n, Foot));
+                }
+
+                printf("\n");
+            }
+        }
+    }
+
+    // FRONTGAP (hours 0, 6, 12, 24, then every 24): per team, manoeuvre battalions (not fire support / air defence) by the distance
+    // to the nearest enemy manoeuvre battalion -- are the armies in contact at the start (the DMZ) and later?
+    if (hour == 0 || hour == 6 || hour == 12 || hour % 24 == 0)
+    {
+        std::vector<Unit> man;
+
+        for (Unit u : bns)
+            if (u->GetUnitNormalRole() != GRO_FIRESUPPORT && u->GetDomain() == DOMAIN_LAND)
+                man.push_back(u);
+
+        for (int t = 1; t < 8; t++)
+        {
+            int b[7] = {0};
+            double sum = 0;
+
+            for (Unit u : man)
+            {
+                if (u->GetTeam() != t)
+                    continue;
+
+                GridIndex x, y;
+                u->GetLocation(&x, &y);
+                float dmin = 9999.0F;
+
+                for (Unit e : man)
+                {
+                    if (GetRoE(t, e->GetTeam(), ROE_GROUND_FIRE) != ROE_ALLOWED)
+                        continue;
+
+                    GridIndex ex, ey;
+                    e->GetLocation(&ex, &ey);
+                    const float d = Distance(x, y, ex, ey);
+
+                    if (d < dmin)
+                        dmin = d;
+                }
+
+                if (dmin > 9000.0F)
+                    continue;
+
+                b[0]++, sum += dmin;
+                b[dmin < 2 ? 1 : dmin < 5 ? 2 : dmin < 10 ? 3 : dmin < 20 ? 4 : dmin < 50 ? 5 : 6]++;
+            }
+
+            if (b[0])
+                printf("FRONTGAP h=%d team %d: %d manoeuvre battalions, nearest enemy one <2 km %d, 2-5 %d, 5-10 %d, 10-20 %d, 20-50 %d, >50 %d, mean %.1f km\n",
+                       hour, t, b[0], b[1], b[2], b[3], b[4], b[5], b[6], sum / b[0]);
+        }
+    }
+
+    VuListIterator oit(AllObjList);
+
+    for (Objective o = GetFirstObjective(&oit); o; o = GetNextObjective(&oit))
+    {
+        const int id = o->GetCampID(), now = o->GetOwner();
+        auto f = owner.find(id);
+
+        if (f == owner.end())
+        {
+            owner[id] = now;
+            continue;
+        }
+
+        const int was = f->second;
+        f->second = now;
+
+        if (was == now || hour == 0 || now < 1 || now > 7)
+            continue;
+
+        GridIndex ox, oy;
+        o->GetLocation(&ox, &oy);
+        float dmin = 9999.0F, amin = 9999.0F;
+
+        for (Unit u : bns)
+        {
+            GridIndex x, y;
+            u->GetLocation(&x, &y);
+            const float d = Distance(ox, oy, x, y);
+
+            if (u->GetTeam() == was && d < dmin)
+                dmin = d;
+
+            if (u->GetTeam() == now && d < amin)
+                amin = d;
+        }
+
+        int *c = cnt[now];
+        c[0]++;
+        c[dmin < 2 ? 1 : dmin < 5 ? 2 : dmin < 10 ? 3 : dmin < 20 ? 4 : 5]++;
+        c[6] += (int)((dmin > 200 ? 200 : dmin) * 10);
+        attKm[now] += amin > 200 ? 200 : amin;
+    }
+
+    if (hour % 24 || hour == 0)
+        return;
+
+    for (int t = 1; t < 8; t++)
+        if (cnt[t][0])
+            printf("CAPDEF h=%d team %d: %d objectives taken in 24 h | loser's nearest battalion <2 km %d, 2-5 %d, 5-10 %d, 10-20 %d, >20 %d, mean %.1f km | "
+                   "taker's nearest %.1f km\n",
+                   hour, t, cnt[t][0], cnt[t][1], cnt[t][2], cnt[t][3], cnt[t][4], cnt[t][5], cnt[t][6] / 10.0 / cnt[t][0], attKm[t] / cnt[t][0]);
+
+    memset(cnt, 0, sizeof(cnt));
+    memset(attKm, 0, sizeof(attKm));
+
+    {
+        extern double gCapSect[8][3][4];
+        static const char *bn[3] = {"west", "centre", "east"};
+
+        for (int t = 2; t <= 6; t += 4)
+        {
+            printf("CAPSECT h=%d team %d (per 24 h; listed objectives and candidate units summed over capture cycles):", hour, t);
+
+            for (int b = 0; b < 3; b++)
+            {
+                const double *c = gCapSect[t][b];
+                printf(" %s: objectives %.0f (mean score %.0f), candidate units %.0f, orders given %.0f%s", bn[b], c[0], c[0] > 0 ? c[3] / c[0] : 0.0,
+                       c[1], c[2], b < 2 ? " |" : "\n");
+            }
+        }
+
+        memset(gCapSect, 0, sizeof(gCapSect));
+    }
+
+    {
+        extern int gKeepWhy[NUM_TEAMS][8], gReCap[NUM_TEAMS][5];
+
+        for (int t = 2; t <= 6; t += 4)
+        {
+            const int *k = gKeepWhy[t], *r = gReCap[t];
+            printf("KEEPWHY h=%d team %d (24 h, per tasking cycle and unit): capture kept %d | dropped: no objective %d, broken %d, target now ours %d, "
+                   "target no longer near the front %d, other invalid %d, stalled %d | capture -> other capture target %d: new target <10 km %d, 10-30 %d, >30 %d, mean %.0f km\n",
+                   hour, t, k[0], k[1], k[2], k[3], k[4], k[5], k[6], r[0], r[1], r[2], r[3], r[0] ? (double)r[4] / r[0] : 0.0);
+        }
+
+        {
+            extern int gSameHex[NUM_TEAMS][3];
+
+            for (int t = 2; t <= 6; t += 4)
+                printf("SAMEHEX h=%d team %d: steps blocked by an enemy battalion in the same cell in 24 h -- by air defence %d, artillery %d, others %d\n",
+                       hour, t, gSameHex[t][0], gSameHex[t][1], gSameHex[t][2]), gSameHex[t][0] = gSameHex[t][1] = gSameHex[t][2] = 0;
+        }
+
+        {
+            extern bool g_bSupportNoCapture;
+            extern int gSupNoCap[NUM_TEAMS];
+
+            if (g_bSupportNoCapture)
+                for (int t = 2; t <= 6; t += 4)
+                    printf("SUPNOCAP h=%d team %d: captures refused to artillery / air defence in 24 h %d\n", hour, t, gSupNoCap[t]), gSupNoCap[t] = 0;
+        }
+
+        {
+            extern int g_nCaptureNextKm, gCapNext[NUM_TEAMS][2];
+
+            if (g_nCaptureNextKm)
+                for (int t = 2; t <= 6; t += 4)
+                    printf("CAPNEXT h=%d team %d: attackers whose target fell given the next target nearby %d, none in reach %d (24 h)\n", hour, t, gCapNext[t][0], gCapNext[t][1]);
+
+            memset(gCapNext, 0, sizeof(gCapNext));
+        }
+
+        memset(gKeepWhy, 0, sizeof(gKeepWhy));
+        memset(gReCap, 0, sizeof(gReCap));
+    }
+
+    {
+        extern int gHoldRel[NUM_TEAMS][2];
+        extern int g_nHoldReleaseKm;
+        extern bool g_bAttackersAttack;
+
+        if (g_nHoldReleaseKm || g_bAttackersAttack)
+            for (int t = 2; t <= 6; t += 4)
+            {
+                printf("HOLDREL h=%d team %d: holders released to attack in 24 h -- no enemy near %d, attack role %d\n", hour, t, gHoldRel[t][0], gHoldRel[t][1]);
+                gHoldRel[t][0] = gHoldRel[t][1] = 0;
+            }
+    }
+
+    {
+        extern int gCapHow[8][8];
+
+        for (int t = 2; t <= 6; t += 4)
+            if (gCapHow[t][0] + gCapHow[t][1])
+            {
+                printf("CAPHOW h=%d team %d: objectives taken in 24 h by a unit entering %d, by the cut-off rule (no unit) %d | secondaries among them %d | Kaesong #234 taken %d (cut-off %d) | taken in passing (not the unit's objective) %d, by units on capture orders %d | Kaesong in passing %d\n",
+                       hour, t, gCapHow[t][0], gCapHow[t][1], gCapHow[t][2], gCapHow[t][3], gCapHow[t][4], gCapHow[t][5], gCapHow[t][7], gCapHow[t][6]);
+                memset(gCapHow[t], 0, sizeof(gCapHow[t]));
+            }
+    }
+
+    {
+        extern int gDetGate[8][7];
+
+        for (int t = 2; t <= 6; t += 4)
+            if (gDetGate[t][0])
+            {
+                printf("DETGATE h=%d team %d: battalion shots at ground targets %d, dropped because the shooter could not detect the target %d (%.0f%%), mean %.1f km, within 2 km %d | "
+                       "dropped by fire support %d, by direct-fire battalions %d (mean %.1f km)\n",
+                       hour, t, gDetGate[t][0], gDetGate[t][1], 100.0 * gDetGate[t][1] / gDetGate[t][0], gDetGate[t][1] ? (double)gDetGate[t][2] / gDetGate[t][1] : 0.0, gDetGate[t][3],
+                       gDetGate[t][4], gDetGate[t][5], gDetGate[t][5] ? (double)gDetGate[t][6] / gDetGate[t][5] : 0.0);
+                memset(gDetGate[t], 0, sizeof(gDetGate[t]));
+            }
+    }
+
+    {
+        extern int g_nTargetInRange, gTgtSwitch[8];
+
+        if (g_nTargetInRange)
+            for (int t = 1; t < 8; t++)
+                if (gTgtSwitch[t])
+                    printf("TGTRANGE h=%d team %d: %d target picks switched to an enemy in weapon range in 24 h\n", hour, t, gTgtSwitch[t]), gTgtSwitch[t] = 0;
+    }
+
+    extern int g_nZoc, gZocStops[8], gZocWhy[8][2], gZocRetarget[8];
+
+    if (g_nZoc >= 2)
+        for (int t = 1; t < 8; t++)
+            if (gZocStops[t])
+                printf("ZOCTGT h=%d team %d: %d stops switched the target to the enemy that stopped the unit\n", hour, t, gZocRetarget[t]), gZocRetarget[t] = 0;
+    extern float gZocKm[8][2];
+
+    if (g_nZoc)
+        for (int t = 1; t < 8; t++)
+            if (gZocStops[t])
+            {
+                printf("ZOC h=%d team %d: %d steps stopped by a zone of control in 24 h | we could shoot it %d (%.1f km), only it could shoot us %d (%.1f km)\n",
+                       hour, t, gZocStops[t], gZocWhy[t][1], gZocWhy[t][1] ? gZocKm[t][1] / gZocWhy[t][1] : 0.0, gZocWhy[t][0],
+                       gZocWhy[t][0] ? gZocKm[t][0] / gZocWhy[t][0] : 0.0);
+                gZocStops[t] = gZocWhy[t][0] = gZocWhy[t][1] = 0, gZocKm[t][0] = gZocKm[t][1] = 0;
+            }
+
+    fflush(stdout);
+}
+
+static void RunOutScan(int hour)
+{
+    extern bool g_bAmmoPools;
+    extern float gAmmoDef[][2];
+    float AmmoPoolRounds(UnitClass * u, int p);
+
+    for (int i = 0; i < MAX_CAMP_ENTITIES; i++)
+        gRunOut[i].alive = false;
+
+    VuListIterator it(AllUnitList);
+
+    for (Unit u = GetFirstUnit(&it); u; u = GetNextUnit(&it))
+    {
+        const int id = u->GetCampID();
+
+        if (!u->IsBattalion() || u->IsDead() || id < 0 || id >= MAX_CAMP_ENTITIES || !u->GetUnitClassData())
+            continue;
+
+        RunOutRec &r = gRunOut[id];
+
+        if (!r.team || !(r.vid == u->Id()))
+        {
+            memset(&r, 0, sizeof(r));
+            r.vid = u->Id();
+            r.team = (unsigned char)u->GetTeam();
+            snprintf(r.cls, sizeof(r.cls), "%s", u->GetUnitClassData()->Name);
+        }
+
+        r.alive = true;
+        r.supply = u->GetUnitSupply();
+        const short h1 = (short)(hour + 1);
+
+        for (int p = 0; p < 2; p++)
+        {
+            r.pool[p] = g_bAmmoPools && AmmoPoolRounds(u, p) > 0.0F;
+            r.left[p] = r.pool[p] ? 100.0F - gAmmoDef[id][p] : 0.0F;
+
+            if (r.pool[p] && gAmmoDef[id][p] >= 100.0F && !r.first[p])
+                r.first[p] = h1;
+        }
+
+        if (r.supply < 50 && !r.first[2])
+            r.first[2] = h1;
+
+        if (r.supply <= 30 && !r.first[3])
+            r.first[3] = h1;
+
+        if (r.supply <= 10 && !r.first[4])
+            r.first[4] = h1;
+    }
+
+    if (hour % 24)
+        return;
+
+    for (int t = 1; t < 8; t++)
+    {
+        struct Row { int seen, alive, pools[2], emptyNow[2], ever[5]; double left[2], sup; };
+        std::map<std::string, Row> rows;
+
+        for (int i = 0; i < MAX_CAMP_ENTITIES; i++)
+        {
+            const RunOutRec &r = gRunOut[i];
+
+            if (r.team != t)
+                continue;
+
+            Row &w = rows[r.cls];
+
+            if (!w.seen)
+                memset(&w, 0, sizeof(w));
+
+            w.seen++;
+
+            for (int k = 0; k < 5; k++)
+                w.ever[k] += r.first[k] != 0;
+
+            if (!r.alive)
+                continue;
+
+            w.alive++, w.sup += r.supply;
+
+            for (int p = 0; p < 2; p++)
+                if (r.pool[p])
+                    w.pools[p]++, w.left[p] += r.left[p], w.emptyNow[p] += r.left[p] <= 0.0F;
+        }
+
+        for (auto &kv : rows)
+        {
+            const Row &w = kv.second;
+            printf("RUNOUT h=%d team %d %-20s seen %3d alive %3d | missile pools %3d left %3.0f%% empty now %3d ever %3d | shell pools %3d left %3.0f%% empty now %3d ever %3d | "
+                   "supply %3.0f, ever <50 %3d, <=30 %3d, <=10 %3d\n",
+                   hour, t, kv.first.c_str(), w.seen, w.alive, w.pools[0], w.pools[0] ? w.left[0] / w.pools[0] : 0.0, w.emptyNow[0], w.ever[0],
+                   w.pools[1], w.pools[1] ? w.left[1] / w.pools[1] : 0.0, w.emptyNow[1], w.ever[1], w.alive ? w.sup / w.alive : 0.0,
+                   w.ever[2], w.ever[3], w.ever[4]);
+        }
+    }
+
+    fflush(stdout);
+}
 // holdtest=N -- give N ROK battalions a "player" order (capture the nearest DPRK objective),
 // exactly as the campaign map's waypoint drag does, and log hourly whether the AI keeps it.
 static int gHoldTest;
@@ -3532,6 +4465,36 @@ static void ApplyKnobs(int argc, char **argv)
         const char *key = argv[a];
         const char *val = eq + 1;
 
+        if (!strcmp(key, "supfix"))
+        {
+            extern bool g_bSupplyChargeFix;
+            g_bSupplyChargeFix = atoi(val) != 0;
+            printf("KNOB supfix %d (refused steps cost no supply; firing keeps its fractional cost)\n", (int)g_bSupplyChargeFix);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "artgun"))
+        {
+            extern int g_nArtGunTrace;
+            g_nArtGunTrace = atoi(val);
+            printf("KNOB artgun %d (ARTGUN per-gun trace every 6 h)\n", g_nArtGunTrace);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "artfollow"))
+        {
+            extern bool g_bArtFollowFront;
+            extern int g_nArtFollowKm;
+            const int v = atoi(val);
+            g_bArtFollowFront = v != 0;
+            g_nArtFollowKm = v > 1 ? v : 0;
+            printf("KNOB artfollow %d (guns without a brigade follow the nearest friendly attack/defence at the front, search limit %d km, 0 = none)\n", (int)g_bArtFollowFront, g_nArtFollowKm);
+            *eq = '=';
+            continue;
+        }
+
         if (!strcmp(key, "offfuel"))
         {
             extern int g_nOffFuelCheat;
@@ -3586,6 +4549,23 @@ static void ApplyKnobs(int argc, char **argv)
             continue;
         }
 
+        if (!strcmp(key, "prodcutfuel"))
+        {
+            extern bool g_bProdCutGndFuel;
+            g_bProdCutGndFuel = atoi(val) != 0;
+            printf("KNOB prodcutfuel %d: the cut team's ground units also lose that share of their fuel top-up\n", (int)g_bProdCutGndFuel);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "startfill"))
+        {
+            gStartFill = atoi(val);
+            printf("KNOB startfill: battalions start with %d%% of their ammo pools and supply\n", gStartFill);
+            *eq = '=';
+            continue;
+        }
+
         if (!strcmp(key, "ammopools") or !strcmp(key, "ammoweight") or !strcmp(key, "ammoload"))
         {
             extern bool g_bAmmoPools;
@@ -3633,6 +4613,170 @@ static void ApplyKnobs(int argc, char **argv)
             }
 
             printf("KNOB noa2g: team mask 0x%x requests no air-to-ground missions\n", g_nNoA2GTeams);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "supnocap"))
+        {
+            extern bool g_bSupportNoCapture;
+            g_bSupportNoCapture = atoi(val) != 0;
+            printf("KNOB supnocap %d: artillery and air-defence battalions do not capture objectives\n", (int)g_bSupportNoCapture);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "weapmaxalt"))
+        {
+            extern int g_nWeaponMaxAlt;
+            g_nWeaponMaxAlt = atoi(val);
+            printf("KNOB weapmaxalt %d: ground/naval weapons respect WCD MaxAlt (1=all flights, 2=except ARO_GA)\n", g_nWeaponMaxAlt);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "unitfix"))
+        {
+            extern bool g_bUnitLogicFixes;
+            g_bUnitLogicFixes = atoi(val) != 0;
+            printf("KNOB unitfix %d: UnitLogicFixes (dead slots, ChooseTactic reset, DetectVs IsUnit, bridge GetType, wp arrival)\n", (int)g_bUnitLogicFixes);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "airdetfix"))
+        {
+            extern bool g_bAirDetectFixes;
+            g_bAirDetectFixes = atoi(val) != 0;
+            printf("KNOB airdetfix %d: AirDetectFixes (CanDetect !IsEmitting, SamMapData alliance, RequestIntercept, max_salvos loop)\n", (int)g_bAirDetectFixes);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "supbugfix"))
+        {
+            extern bool g_bSupplyLogicFixes;
+            g_bSupplyLogicFixes = atoi(val) != 0;
+            printf("KNOB supbugfix %d: SupplyLogicFixes (replacement-pool deletion fix, FindNearestSupplySource owner, no ground fuel top-up)\n", (int)g_bSupplyLogicFixes);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "offsup"))
+        {
+            extern int g_nOffSupCheat;
+            g_nOffSupCheat = atoi(val);
+            printf("KNOB offsup %d: StartOffensive supply/replacement top-up (0 = off, 1 = stock)\n", g_nOffSupCheat);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "railfix"))
+        {
+            extern bool g_bRailFixes;
+            g_bRailFixes = atoi(val) != 0;
+            printf("KNOB railfix %d: RailFixes (no aircraft FuelAvail drain, allied railhead supply, s==1 truncation fix)\n", (int)g_bRailFixes);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "sepecon"))
+        {
+            extern bool g_bSeparatedEconomy;
+            g_bSeparatedEconomy = atoi(val) != 0;
+            printf("KNOB sepecon %d: SeparatedEconomy (Factories/Ports produce only; Depots gate ground supply; Army Bases gate ground replacements)\n", (int)g_bSeparatedEconomy);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "adfollow"))
+        {
+            extern int g_nAdFollowFront;
+            g_nAdFollowFront = atoi(val);
+            printf("KNOB adfollow %d: mobile air defence with air reach up to %d km follows the front\n", g_nAdFollowFront, g_nAdFollowFront);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "capnext"))
+        {
+            extern int g_nCaptureNextKm;
+            g_nCaptureNextKm = atoi(val);
+            printf("KNOB capnext %d: an attacker whose target fell takes the best capture target within %d km\n", g_nCaptureNextKm, g_nCaptureNextKm);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "holdrelease") || !strcmp(key, "attackers"))
+        {
+            extern int g_nHoldReleaseKm;
+            extern bool g_bAttackersAttack;
+
+            if (!strcmp(key, "holdrelease"))
+                g_nHoldReleaseKm = atoi(val), printf("KNOB holdrelease %d: on the offensive, holders with no enemy battalion within %d km may attack\n", g_nHoldReleaseKm, g_nHoldReleaseKm);
+            else
+                g_bAttackersAttack = atoi(val) != 0, printf("KNOB attackers %d: on the offensive, attack-role battalions do not hold\n", (int)g_bAttackersAttack);
+
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "teamspot"))
+        {
+            extern int g_nTeamSpotFire;
+            g_nTeamSpotFire = atoi(val);
+            printf("KNOB teamspot %d: a battalion may fire on a ground unit its side has spotted\n", g_nTeamSpotFire);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "tgtrange"))
+        {
+            extern int g_nTargetInRange;
+            g_nTargetInRange = atoi(val);
+            printf("KNOB tgtrange %d: a battalion targets an enemy in weapon range before a higher-scoring one out of range\n", g_nTargetInRange);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "linkdump"))
+        {
+            extern int gLinkDump;
+            gLinkDump = atoi(val);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "zoc"))
+        {
+            extern int g_nZoc;
+            g_nZoc = atoi(val);
+            printf("KNOB zoc %d: a moving battalion in weapon contact with an enemy battalion stops\n", g_nZoc);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "noair"))
+        {
+            extern int g_nNoAirTeams;
+            g_nNoAirTeams = 0;
+
+            for (const char *p = val; *p;)
+            {
+                int t = atoi(p);
+
+                if (t > 0 and t < NUM_TEAMS)
+                    g_nNoAirTeams |= 1 << t;
+
+                const char *c = strchr(p, ',');
+
+                if (!c)
+                    break;
+
+                p = c + 1;
+            }
+
+            printf("KNOB noair: team mask 0x%x requests no air missions at all\n", g_nNoAirTeams);
             *eq = '=';
             continue;
         }
@@ -5606,6 +6750,8 @@ int main(int argc, char **argv)
         if (timelinePath)
         {
             gTl = CreateFileA(timelinePath, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+            extern bool g_bFightLog;
+            g_bFightLog = gTl != INVALID_HANDLE_VALUE; // viewer fights layer (fx)
 
             if (gTl == INVALID_HANDLE_VALUE)
                 printf("WARN: cannot open timeline %s\n", timelinePath);
@@ -5624,10 +6770,22 @@ int main(int argc, char **argv)
                 CampsimSetSeed(seed);
         }
 
+        ApplyStartFill();
+        bool winNoted = false;
+
         // Mirrors HandleCampaignThread's per-iteration body (campaign.cpp:
         // 2606-2741) with a fixed 1-campaign-minute step.
         while (TheCampaign.CurrentTime < target && (!gEndGame || gNoEnd))
         {
+            if (gEndGame && !winNoted)
+            {
+                winNoted = true;
+                printf("ENDGAME h=%.1f endgame=%d (noend: the run goes on)\n", (TheCampaign.CurrentTime - startTime) / (float)CampaignHours,
+                       (int)TheCampaign.EndgameResult);
+            }
+
+            if ((iter % 60) == 0)
+                RunOutScan(iter / 60), FireCostScan(iter / 60), CapDefScan(iter / 60);
             if (iter < gDetHashMin)
                 DetHash(iter);
 
@@ -5810,6 +6968,56 @@ int main(int argc, char **argv)
         CampsimDumpMoveDiag();
         DumpCampaign("final");
 
+        // campsim AIRGNDLOSS: breakdown of aircraft lost to ground/naval fire
+        {
+            extern int gAudit2D[16];
+            printf("AUDIT2D dead_slot=%d max_salvo_skip=%d salvo_ovf=%d nodet_emit=%d nodet_moving=%d gnd_hc100=%d harm_noemit=%d sammap_wrong=%d self_intercept=%d stale_tactic=%d obj_as_unit=%d bridge_rep_skip=%d ship_overshoot=%d\n",
+                   gAudit2D[0], gAudit2D[1], gAudit2D[2], gAudit2D[3], gAudit2D[4], gAudit2D[5],
+                   gAudit2D[6], gAudit2D[7], gAudit2D[8], gAudit2D[9], gAudit2D[10], gAudit2D[11], gAudit2D[12]);
+            extern int gAirGndByMt[NUM_TEAMS][8], gAirGndByMis[NUM_TEAMS][64], gAirGndByRole[NUM_TEAMS][8];
+            extern int gAirGndByWeap[NUM_TEAMS][2048][7], gAirGndByAc[NUM_TEAMS][4096];
+            for (int tm : {2, 6})
+            {
+                int tot = 0;
+                for (int r = 0; r < 8; r++) tot += gAirGndByRole[tm][r];
+                if (!tot) continue;
+                printf("AIRGNDLOSS team %d total %d | by_mt LowAir=%d Air=%d other=%d | by_shooter SAM=%d AAA=%d Attack=%d Defend/OtherBn=%d Art=%d Ship=%d Other=%d\n",
+                       tm, tot, gAirGndByMt[tm][LowAir], gAirGndByMt[tm][Air],
+                       tot - gAirGndByMt[tm][LowAir] - gAirGndByMt[tm][Air],
+                       gAirGndByRole[tm][0], gAirGndByRole[tm][1], gAirGndByRole[tm][2],
+                       gAirGndByRole[tm][3], gAirGndByRole[tm][4], gAirGndByRole[tm][5], gAirGndByRole[tm][6]);
+                printf("AIRGNDLOSS_MIS team %d:", tm);
+                for (int m = 0; m < 64; m++)
+                    if (gAirGndByMis[tm][m]) printf(" m%d=%d", m, gAirGndByMis[tm][m]);
+                printf("\n");
+                // Top 15 aircraft types
+                std::vector<std::pair<int, int>> acs;
+                for (int a = 0; a < 4096; a++)
+                    if (gAirGndByAc[tm][a]) acs.push_back({gAirGndByAc[tm][a], a});
+                std::sort(acs.rbegin(), acs.rend());
+                printf("AIRGNDLOSS_AC team %d:", tm);
+                for (size_t i = 0; i < acs.size() && i < 15; i++)
+                    printf(" %s=%d", GetVehicleClassData(acs[i].second)->Name, acs[i].first);
+                printf("\n");
+                // Top 15 weapons
+                std::vector<std::pair<int, int>> ws;
+                int hc1Tot = 0, overAltTot = 0;
+                for (int w = 0; w < 2048; w++)
+                    if (gAirGndByWeap[tm][w][0]) { ws.push_back({gAirGndByWeap[tm][w][0], w}); hc1Tot += gAirGndByWeap[tm][w][1]; overAltTot += gAirGndByWeap[tm][w][5]; }
+                std::sort(ws.rbegin(), ws.rend());
+                printf("AIRGNDLOSS_WEAP team %d (hc<=1 %d/%d, above_MaxAlt %d/%d):", tm, hc1Tot, tot, overAltTot, tot);
+                for (size_t i = 0; i < ws.size() && i < 15; i++)
+                {
+                    int w = ws[i].second, k = ws[i].first;
+                    printf(" %s=%d(overAlt=%d,alt=%.1fkft,maxA=%dkft,hc=%.0f,rng=%.1f)",
+                           WeaponDataTable[w].Name, k, gAirGndByWeap[tm][w][5],
+                           (double)gAirGndByWeap[tm][w][6] / (10.0 * k), (int)WeaponDataTable[w].MaxAlt,
+                           (double)gAirGndByWeap[tm][w][3] / k, (double)gAirGndByWeap[tm][w][4] / k);
+                }
+                printf("\n");
+            }
+        }
+
         {
             extern bool g_bSupplyStocks;
             extern int gStoreMiss[8000][10], gStoreMissN;
@@ -5915,6 +7123,11 @@ int main(int argc, char **argv)
 
             if (g_nNoA2GTeams)
                 printf("NOA2G %d air-to-ground mission requests blocked\n", gNoA2GBlocked);
+
+            extern int g_nNoAirTeams, gNoAirBlocked;
+
+            if (g_nNoAirTeams)
+                printf("NOAIR %d air mission requests blocked\n", gNoAirBlocked);
         }
 
         printf("RESULT seed=%u endgame=%d engine=%d campaign_h=%.1f "

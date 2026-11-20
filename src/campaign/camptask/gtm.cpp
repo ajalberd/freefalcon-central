@@ -584,6 +584,10 @@ static inline bool OwnerOrAlly(int owner, Objective o)
     return owner == t or (g_bChinaOwn and t > 0 and GetTTRelations(owner, t) == Allied);
 }
 
+// ArtFollowFront (gndunit.cpp, ArtFollowObjective): guns without a brigade follow the nearest friendly attack or defence.
+// Here it only fixes a stock typo in BuildObjectiveLists that left the artillery-site score's front distance stale.
+extern bool g_bArtFollowFront;
+
 // Determine if this objective can accept the passed orders
 int GroundTaskingManagerClass::IsValidObjective(int orders, Objective o)
 {
@@ -743,6 +747,8 @@ int GroundTaskingManagerClass::GetAddBits(Objective o, int to_collect)
     return add_now;
 }
 
+double gCapSect[8][3][4]; // campsim CAPSECT: [team][band] capture objectives listed, candidate units, capture orders given, sum of objective scores
+
 int ScoreObj(int orders, int os, int ss, int ps, int pps, int fs)
 {
     switch (orders)
@@ -831,7 +837,8 @@ int GroundTaskingManagerClass::BuildObjectiveLists(int to_collect)
             if (add_now bitand
                 (COLLECT_RESERVE bitor COLLECT_CAPTURE bitor
                  COLLECT_SECURE bitor COLLECT_ASSAULT bitor
-                 COLLECT_AIRBORNE bitor COLLECT_DEFEND bitor GORD_SUPPORT))
+                 COLLECT_AIRBORNE bitor COLLECT_DEFEND bitor
+                 (g_bArtFollowFront ? COLLECT_SUPPORT : GORD_SUPPORT))) // stock typo: GORD_SUPPORT (7) is not a COLLECT_ bit
             {
                 GridIndex ox, oy;
                 o->GetLocation(&ox, &oy);
@@ -960,10 +967,44 @@ static int CaptureStalled(Unit u, Objective o)
 // [5] single-role (artillery/AD/engineer), [6] capture candidate, [7] mobile but not capture-capable,
 // [8] kept order was SECURE, [9] kept order was DEFEND.
 int gGtmWhy[NUM_TEAMS][10] = {{0}};
+int gKeepWhy[NUM_TEAMS][8] = {{0}}; // campsim KEEPWHY (see AddToLists)
+int g_nCaptureNextKm = 0;
+int gCapNext[NUM_TEAMS][2] = {{0}}; // campsim: CaptureNextKm [0] next target found near the unit, [1] none in reach
 
 // campsim experiment switch (supplyfall=1): starved battalions are sent to the nearest supply source behind the third line; moves counted
 bool g_bSupplyFallback = false;
 int gSupplyFallbackMoves = 0;
+
+// HoldReleaseKm (cfg, campsim holdrelease=KM, 0 = stock) and AttackersAttack (cfg, campsim attackers=1, off = stock): see the "valid
+// orders are kept" rule in AddToLists. gHoldRel: per team, holders released [0] because no enemy was near, [1] because attack role.
+int g_nHoldReleaseKm = 0;
+bool g_bAttackersAttack = false;
+int gHoldRel[NUM_TEAMS][2] = {{0}};
+
+static bool EnemyBattalionNear(Unit u, int owner, float km)
+{
+#ifdef VU_GRID_TREE_Y_MAJOR
+    VuGridIterator it(RealUnitProxList, u->YPos(), u->XPos(), (BIG_SCALAR)GridToSim((short)(km + 1)));
+#else
+    VuGridIterator it(RealUnitProxList, u->XPos(), u->YPos(), (BIG_SCALAR)GridToSim((short)(km + 1)));
+#endif
+    GridIndex ux, uy;
+    u->GetLocation(&ux, &uy);
+
+    for (Unit e = (Unit)it.GetFirst(); e; e = (Unit)it.GetNext())
+    {
+        if (not e->IsBattalion() or e->IsDead() or GetRoE(owner, e->GetTeam(), ROE_GROUND_FIRE) not_eq ROE_ALLOWED)
+            continue;
+
+        GridIndex ex, ey;
+        e->GetLocation(&ex, &ey);
+
+        if (Distance(ux, uy, ex, ey) <= km)
+            return true;
+    }
+
+    return false;
+}
 
 void GroundTaskingManagerClass::AddToLists(Unit u, int to_collect)
 {
@@ -1024,9 +1065,77 @@ void GroundTaskingManagerClass::AddToLists(Unit u, int to_collect)
         extern bool g_bGtmKeepCapture;
         Objective o = u->GetUnitObjective();
 
+        // CaptureNextKm (cfg, campsim capnext=KM, 0 = stock): when an attacker's target has fallen (it is now ours, taken by this unit
+        // or a neighbour), it takes the best-scoring valid capture target within KM of where it stands -- the next objective down the
+        // line -- instead of re-entering the pool, where AssignUnits handed it a new target more than 30 km away 75-85% of the time
+        // (mean 49-102 km; campsim KEEPWHY), so battalions zig-zagged across the front.
+        {
+            extern int g_nCaptureNextKm, gCapNext[NUM_TEAMS][2];
+
+            if (g_nCaptureNextKm > 0 and u->GetUnitOrders() == GORD_CAPTURE and o and OwnerOrAlly(owner, o) and not u->Broken() and
+                u->GetUnitSupply() >= 50 and TeamInfo[owner]->GetGroundActionType() == GACTION_OFFENSIVE)
+            {
+                const float lim = (float)g_nCaptureNextKm;
+                GridIndex ux, uy;
+                u->GetLocation(&ux, &uy);
+                Objective best = NULL;
+                float bestd = lim;
+                int bests = -1000000;
+                VuListIterator oit(AllObjList);
+
+                for (Objective c = GetFirstObjective(&oit); c; c = GetNextObjective(&oit))
+                {
+                    GridIndex cx, cy;
+                    c->GetLocation(&cx, &cy);
+                    const float d = Distance(ux, uy, cx, cy);
+
+                    if (d > lim or not IsValidObjective(GORD_CAPTURE, c))
+                        continue;
+
+                    Objective so = c->IsSecondary() ? c : c->GetObjectiveParent();
+                    Objective po = (so and not so->IsPrimary()) ? so->GetObjectiveParent() : so;
+                    const int sc = ScoreObj(GORD_CAPTURE, c->GetObjectivePriority(), so ? so->GetObjectivePriority() : 0,
+                                            po ? po->GetObjectivePriority() : 0, 0, FloatToInt32(DistanceToFront(cx, cy)));
+
+                    if (sc > bests or (sc == bests and d < bestd))
+                        bests = sc, bestd = d, best = c;
+                }
+
+                gCapNext[owner][best ? 0 : 1]++;
+
+                if (best)
+                {
+                    sOffensiveAssigned++;
+                    AssignUnit(u, GORD_CAPTURE, best, 999);
+
+                    if (objList[GORD_CAPTURE])
+                        objList[GORD_CAPTURE] = objList[GORD_CAPTURE]->Remove(best);
+
+                    return;
+                }
+            }
+        }
+
+        // campsim KEEPWHY: why a unit on capture orders is not kept: [0] kept, [1] no objective, [2] broken, [3] target now ours or an
+        // ally's, [4] target no longer near the front, [5] other invalid (ROE, type), [6] stalled
+        if (g_bGtmKeepCapture and u->GetUnitOrders() == GORD_CAPTURE)
+        {
+            extern int gKeepWhy[NUM_TEAMS][8];
+            int *kw = gKeepWhy[owner];
+
+            if (not o)
+                kw[1]++;
+            else if (u->Broken())
+                kw[2]++;
+            else if (not IsValidObjective(GORD_CAPTURE, o))
+                kw[OwnerOrAlly(owner, o) ? 3 : not o->IsNearfront() ? 4 : 5]++;
+        }
+
         if (g_bGtmKeepCapture and u->GetUnitOrders() == GORD_CAPTURE and o and not u->Broken() and
             IsValidObjective(GORD_CAPTURE, o) and not CaptureStalled(u, o))
         {
+            extern int gKeepWhy[NUM_TEAMS][8];
+            gKeepWhy[owner][0]++;
             sOffensiveAssigned++;
             AssignUnit(u, GORD_CAPTURE, o, 999);
             why[0]++;
@@ -1036,10 +1145,34 @@ void GroundTaskingManagerClass::AddToLists(Unit u, int to_collect)
 
             return;
         }
+
+        if (g_bGtmKeepCapture and u->GetUnitOrders() == GORD_CAPTURE and o and not u->Broken() and IsValidObjective(GORD_CAPTURE, o))
+        {
+            extern int gKeepWhy[NUM_TEAMS][8];
+            gKeepWhy[owner][6]++; // valid but stalled
+        }
+    }
+
+    // On the offensive, a holder (secure / defend) may be released to attack:
+    // HoldReleaseKm -- no enemy battalion within that many km (a holder facing an enemy stays);
+    // AttackersAttack -- attack-role battalions (armour, mech) do not hold while the side attacks.
+    // Stock keeps any still-valid order: campsim seed 4, a full-strength armoured battalion held a town 17 km behind the
+    // fighting on SECURE for 109 h while its side was on the offensive.
+    const bool offensive = TeamInfo[owner]->GetGroundActionType() == GACTION_OFFENSIVE;
+    const bool attackRole = g_bAttackersAttack and offensive and u->GetUnitNormalRole() == GRO_ATTACK;
+    bool release = false;
+
+    if (offensive and (u->GetUnitOrders() == GORD_SECURE or u->GetUnitOrders() == GORD_DEFEND) and not u->Broken() and
+        u->GetUnitSupply() >= 50)
+    {
+        if (attackRole)
+            release = true, gHoldRel[owner][1]++;
+        else if (g_nHoldReleaseKm > 0 and not EnemyBattalionNear(u, owner, (float)g_nHoldReleaseKm))
+            release = true, gHoldRel[owner][0]++;
     }
 
     // Units with valid orders are not reassigned
-    if (u->GetUnitOrders() not_eq GRO_RESERVE)
+    if (u->GetUnitOrders() not_eq GRO_RESERVE and not release)
     {
         int orders = u->GetUnitOrders();
 
@@ -1156,6 +1289,9 @@ void GroundTaskingManagerClass::AddToLists(Unit u, int to_collect)
         if (i == GORD_RADAR and u->GetUnitNormalRole() not_eq GRO_RECON)
             continue;
 
+        if (attackRole and (i == GORD_SECURE or i == GORD_DEFEND))
+            continue;
+
         if (not i or u->GetUnitRoleScore(GetGroundRole(i), CALC_MAX, 0) >
                          MIN_ALLOWABLE_ROLE_SCORE)
         {
@@ -1217,9 +1353,21 @@ int GroundTaskingManagerClass::CollectGroundAssets(int to_collect)
     return count;
 }
 
+int gReCap[NUM_TEAMS][5] = {{0}}; // campsim KEEPWHY: capture -> different capture target: [0] count, new target from the unit <10 km, 10-30, >30, [4] km sum
+
 int GroundTaskingManagerClass::AssignUnit(Unit u, int orders, Objective o,
                                           int score)
 {
+    if (orders == GORD_CAPTURE and o and u->GetUnitOrders() == GORD_CAPTURE and u->GetUnitObjective() and u->GetUnitObjective() not_eq o)
+    {
+        GridIndex ux, uy, ox, oy;
+        u->GetLocation(&ux, &uy);
+        o->GetLocation(&ox, &oy);
+        const float d = Distance(ux, uy, ox, oy);
+        int *r = gReCap[owner];
+        r[0]++, r[d < 10 ? 1 : d < 30 ? 2 : 3]++, r[4] += (int)d;
+    }
+
     Objective so, po;
     POData pod;
     // SOData sod;
@@ -1325,6 +1473,29 @@ int GroundTaskingManagerClass::AssignUnits(int orders, int mode)
         gGtmDiag[owner][orders][0] += no;
         gGtmDiag[owner][orders][1] += nu;
         gGtmDiag[owner][orders][3]++;
+
+        // campsim CAPSECT (Korea readout; x bands: west < 400, centre < 470, east): capture objectives and candidate units per band,
+        // and the objectives' priority score
+        if (orders == GORD_CAPTURE)
+        {
+            extern double gCapSect[8][3][4];
+            GridIndex x, y;
+
+            for (GODNode n = objList[orders]; n; n = n->next)
+                if (n->obj)
+                {
+                    n->obj->GetLocation(&x, &y);
+                    double *c = gCapSect[owner % 8][x < 400 ? 0 : x < 470 ? 1 : 2];
+                    c[0] += 1, c[3] += n->priority_score;
+                }
+
+            for (USNode n = canidateList[orders]; n; n = n->next)
+                if (n->unit)
+                {
+                    n->unit->GetLocation(&x, &y);
+                    gCapSect[owner % 8][x < 400 ? 0 : x < 470 ? 1 : 2][1] += 1;
+                }
+        }
     }
 
     if (not objList[orders] or not canidateList[orders])
@@ -1550,10 +1721,12 @@ int GroundTaskingManagerClass::AssignUnits(int orders, int mode)
             float dist = DistanceToFront(ox, oy);
 
             // RV - Biker - Do not repair object near front only if it's a bridge
-            if (curo->obj->Type() not_eq TYPE_BRIDGE and
+            extern bool g_bUnitLogicFixes;
+            if ((g_bUnitLogicFixes ? curo->obj->GetType() : curo->obj->Type()) not_eq TYPE_BRIDGE and
                 (curo->obj->IsFrontline() or curo->obj->IsSecondline() or
                  curo->obj->IsThirdline() or dist < 15.0f))
             {
+                if (curo->obj->GetType() == TYPE_BRIDGE) { extern int gAudit2D[16]; gAudit2D[11]++; }
                 continue;
             }
         }

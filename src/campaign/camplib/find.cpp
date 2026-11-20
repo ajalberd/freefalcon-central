@@ -833,7 +833,9 @@ Objective FindNearestSupplySource(Objective o)
 
                 if (cost < 250)
                 {
-                    if (c->IsSupplySource())
+                    extern bool g_bSupplyLogicFixes;
+                    if (c->IsSupplySource() and
+                        (not g_bSupplyLogicFixes or GetRoE(c->GetTeam(), who, ROE_GROUND_FIRE) not_eq ROE_ALLOWED))
                         return c;
 
                     looklist.ForcedInsert(c);
@@ -863,7 +865,9 @@ Objective FindNearestSupplySource(Objective o)
 
                 if (cost < 250)
                 {
-                    if (c->IsSupplySource())
+                    extern bool g_bSupplyLogicFixes;
+                    if (c->IsSupplySource() and
+                        (not g_bSupplyLogicFixes or GetRoE(c->GetTeam(), who, ROE_GROUND_FIRE) not_eq ROE_ALLOWED))
                         return c;
 
                     looklist.ForcedInsert(c);
@@ -1512,12 +1516,17 @@ int ScoreThreatFast(GridIndex X, GridIndex Y, int altlevel, Team who)
         return 100; // Off the map
     }
 
-    if (who == FalconLocalSession->GetTeam())
+    extern bool g_bAirDetectFixes;
+    if (who == FalconLocalSession->GetTeam() or
+        (g_bAirDetectFixes and GetRoE(who, FalconLocalSession->GetTeam(), ROE_AIR_ENGAGE) not_eq ROE_ALLOWED))
     {
         ix = 4;
     }
     else
     {
+        extern int gAudit2D[16];
+        if (GetRoE(who, FalconLocalSession->GetTeam(), ROE_AIR_ENGAGE) not_eq ROE_ALLOWED)
+            gAudit2D[7]++;
         ix = 0;
     }
 

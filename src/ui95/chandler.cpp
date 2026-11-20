@@ -909,7 +909,13 @@ void C_Handler::HelpOff()
     if (OverLast_.HelpOn_)
     {
         TipLog("hide", OverLast_.Control_, OverLast_.Tip_, OverLast_.MouseX_, OverLast_.MouseY_);
-        RefreshAll(&OverLast_.Area_); // Tell windows to refresh this area
+        UI95_RECT r = OverLast_.Area_;
+        r.left = (r.left > 2) ? (r.left - 2) : 0;
+        r.top = (r.top > 2) ? (r.top - 2) : 0;
+        r.right = (r.right + 2 < GetW()) ? (r.right + 2) : GetW();
+        r.bottom = (r.bottom + 2 < GetH()) ? (r.bottom + 2) : GetH();
+        RefreshAll(&r); // Tell windows to refresh this area (padded so borders erase cleanly)
+        SetUpdateRect(&r);
     }
 
     OverLast_.HelpOn_ = 0;

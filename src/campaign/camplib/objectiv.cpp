@@ -3414,8 +3414,25 @@ Objective GetNextObjective(VuGridIterator *l)
 ///////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
 
+// campsim CAPHOW: per taking team, captures [0] by a unit entering the cell, [1] by the cut-off rule (no unit, camplist.cpp),
+// [2] .. of them secondaries, [3] .. of them Korea's Kaesong (camp id 234, readout only), [4] cut-off captures of Kaesong
+// [5] by a unit whose own objective is something else (taken in passing), [6] Kaesong taken in passing, [7] .. by a unit on capture orders
+int gCapHow[8][8] = {{0}};
+
 void CaptureObjective(Objective co, Control who, Unit u)
 {
+    {
+        int *c = gCapHow[::GetTeam(who) % 8];
+        c[u ? 0 : 1]++, c[2] += co->IsSecondary() ? 1 : 0;
+
+        const bool passing = u and u->GetUnitObjective() not_eq co;
+
+        c[5] += passing ? 1 : 0, c[7] += (u and u->IsBattalion() and u->GetUnitOrders() == 1 /* GORD_CAPTURE */) ? 1 : 0;
+
+        if (co->GetCampID() == 234)
+            c[3]++, c[4] += u ? 0 : 1, c[6] += passing ? 1 : 0;
+    }
+
     FalconCampEventMessage *newEvent;
     VU_ID vuid;
     Team newown;

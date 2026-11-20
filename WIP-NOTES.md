@@ -4,6 +4,78 @@ Rolling handoff note. Read this first. Keep it short — when something is settl
 down to the one fact a future session would otherwise re-derive, and let the code comments
 and commit messages carry the rest.
 
+## GROUND WAR WORK — READ FIRST (2026-11-17..19, branch `ground-fuel`, all UNCOMMITTED, nothing deployed or pushed)
+
+**Where it stands.** A long research thread on why the ground war behaves oddly (it started as "does supply matter?"). Everything is in the
+working tree of `ground-fuel` on top of d6cd418a, uncommitted. The user has agreed in principle that the result is "a clear update over the
+previous" but has NOT approved committing, building the game exe, or shipping: ask before each. Full record: `doc/campaign/SUPPLY-INVENTORY.md`
+sections 58-83 (each section has its tags, settings and tables). For other code bases (BMS): `doc/campaign/GROUND-WAR-FINDINGS-FOR-BMS.md`.
+
+**What the user wants (standing rules).** Logic first, balance later; fixes must be emergent and map-agnostic, never forced; every change behind
+a cfg switch, default off/stock; judge by means + permutation p on 24 seeds (12 seeds fooled us twice); ask with measured numbers in a question
+box; give viewer links for example seeds (`http://localhost:8770/viewer.html?run=save0-TAG-sN`, server `python tools/campsim/serve.py`); check the
+earlier fix docs before proposing movement fixes (`doc/campaign/ground-movement-fixes.md`, `CAMPAIGN-AI-FINDINGS.md`, `IRON-FORTRESS-BALANCE.md`).
+
+**Switches added in this thread** (cfg key in `src/ui/src/F4Config.cpp`; campsim knob in `src/tools/campsim/main.cpp`; all default off):
+
+| cfg key | campsim | what | verdict so far |
+|---|---|---|---|
+| `ArtFollowFront` | `artfollow=1` | brigade-less guns follow the nearest fighting friendly battalion (FF6 Korea has 0 brigades) | keep; in every run since |
+| `SupplyChargeFix` | `supfix=1` | refused steps cost no supply; firing keeps its fractional cost | keep; in every run since |
+| `TeamSpotFire` | `teamspot=1` | fire-support battalions may fire on targets their side has spotted (lifts the 2001 self-detection gate for artillery only; `=2` all, comparison) | logical; tips no-air war to the North (more guns); off |
+| `TargetInRange` | `tgtrange=1` | target choice prefers an enemy in weapon range | -24 h with air at 12 seeds (p=0.002); not re-run at 24 |
+| `GarrisonBlocks` | `garblock=1` | a garrisoned objective can't change owner | sticky war (as in Iron Fortress); off |
+| `ZoneOfControl` | `zoc=2` | a moving battalion that can shoot an enemy battalion stops and targets it (`=1` rejected) | **in the package**; halves the Kaesong tug of war (p=0.006) |
+| `HoldReleaseKm` | `holdrelease=10` | on the offensive, secure/defend holders with no enemy within KM may attack | **in the package**; user's choice of logic |
+| `AttackersAttack` | `attackers=1` | armour never holds on the offensive | not chosen |
+| `CaptureNextKm` | `capnext=20` | an attacker whose target fell takes the best target within KM | no air: decided 19/24 (Blue 14, North 5); air: no change |
+| `AdFollowFront` | `adfollow=10` | mobile air defence with air reach <= KM follows the front | air: Blue +23 h (p<0.001), opening air campaign blunted; with ROK UCD 693 (K-30 BIHO) temporarily set mobile (`pkab-air`), +10.6 h vs `pka-air` (p=0.24, n.s.), ROK AAA advances to 19 km and shoots 20x more; example seed 24 (`pks-air` / `pka-air` / `pkab-air`) |
+| `SupportNoCapture` | `supnocap=1` | artillery and air defence do not capture objectives | they made 1/4-1/3 of captures; no war-length change |
+| `WeaponMaxAlt` | `weapmaxalt=2` | ground/naval weapons respect WCD `MaxAlt` (`=1` all flights -> 74 h Blue steamroll; `=2` except `ARO_GA` CAS/BAI/SAD/INT diving into AAA/MANPADS) | **keep `=2`**; 142.8 h on Korea (p=0.098 vs `pka-air`), eliminates BARCAP/high-alt AAA/SA-7 kills while keeping front-line AAA relevant |
+| `UnitLogicFixes` | `unitfix=1` | dead vehicle slots don't fire (12k/5d), reset `Battalion::ChooseTactic` globals (3.3k), `DetectVs` `IsUnit()` guard (18.7k UB), engineer bridge `GetType()`, ship/flight waypoint arrival (3.5k) | **keep**; zero war-length drift (+0.1 h, p=0.984) |
+| `AirDetectFixes` | `airdetfix=1` | `CanDetect` `!IsEmitting() -> return 0` (21k/5d, fixes 90% of ship SM2-MR kills), `SamMapData` alliance check (86k), `RequestIntercept` arg order (9.4k), `CollectWeapons` `max_salvos` loop fix (9.7k) | **keep**; validated on Korea + Israel 2012 |
+| `SupplyLogicFixes` | `supbugfix=1` | fix replacement-pool subtraction-before-`min()` deletion bug, `FindNearestSupplySource` owner check, stop ground `fuel / 2` top-up | **keep**; in `il12-pkg` / `il12-sep` |
+| `OffSupCheat` | `offsup=0` | `0` = no `StartOffensive` free supply/replacement top-up (stock `1`) | **keep `0`** |
+| `RailFixes` | `railfix=1` | rail supply trains don't drain aircraft `FuelAvail`, supply allied battalions at railhead, fix `s==1` truncation (+ unconditional session-reload reset) | **keep** |
+| `SeparatedEconomy` | `sepecon=1` | Factories/Ports produce only (no Depot/ArmyBase prod, no free `AUTOMATIC_SUPPLY` at 0); Depots gate ground supply; Army Bases gate ground replacements | **keep**; zero baseline drift on Israel 2012 (`137.7` vs `137.1 h`), makes Depots (71%, p=0.042), Power Grid (63%), Army Bases (58%), Factories (54%) all move the war alongside OCA (83%, p=0.0054) |
+| `ProdCutGndFuel` | `prodcutfuel=1` | a production cut also cuts the fuel ground units take as supply | experiment tool |
+
+campsim-only tools: `noair=TEAMS` (no air missions at all), `startfill=PCT`, `prodcut=8:0` (every team, supply + fuel), `linkdump=1`, `noend=1`
+(existing). Readouts added (grep the run logs): `RUNOUT AMMOTYPE FIRECOST FIREMAX CLOSEPAIR DETGATE ARTREACH CAPDEF CAPHOW CAPSECT FRONTGAP
+KEEPWHY CAPNEXT HOLDREL TGTRANGE ZOC ZOCTGT ADPOS SAMEHEX SUPNOCAP ENDGAME STARTFILL`. `CAPSECT`'s east column is corrupt (counts up by 240 a
+day): fix or ignore.
+
+**The current "package" and the standard campsim settings.** Base knobs for every recent run:
+`usecfg=1 replfix=1 airliftneed=1 airliftrunway=1 ammopools=1 supfix=1 artfollow=1 artspot=1 det=1`; package = `zoc=2 holdrelease=10`; no-air arms
+add `noair=1,2,3,4,5,6 noend=1`. 24-seed results (mean hours to Blue's win, 336 = none): no air stock 301.5, package 294.7 (n.s.); with air
+stock 143.9, package 131.5 (n.s.). Air destroys ~5,200 DPRK vehicles by h120, about twice the ground war.
+
+**Builds and the DLL trap.** The working tree builds campsim normally (MSBuild VS18, `src/tools/campsim/campsim.vcxproj`, Release x64). The
+instrumented test builds were made into side folders with `-p:OutDir=C:/Users/Andrew/Downloads/ff-campsim-ad/` (latest, all switches) and
+`.../ff-campsim-fire/` (older); point `CAMPSIM_EXE_DIR` at one. **An OutDir side build removed `openxr_loader.dll` from the main campsim folder
+once and every run started after that failed with 0xC0000135** — after any side build check all three folders have 5 DLLs (OpenAL32, dxcompiler,
+dxil, nvtt30205, openxr_loader) and copy missing ones from another folder. Don't start new with-air runs while a with-air batch is running: the
+air tasking has a wall-clock cutoff and load can change a seed (one seed in 24 differed in the build-identity check). Same-build baselines:
+`pk-air` (package with air, 24 seeds) and `hd-na-r` (package, no air; no-air runs don't depend on timing).
+
+**Scripts** (outside the repo, `C:\Users\Andrew\Downloads\ff-bench\plan\`): batch scripts `run_*.sh` (each documents its arms and tags; they
+append "done TAG" to `log.txt`), scoring `score24.py BASE_NA ARM_NA BASE_AIR ARM_AIR`, `rescore_fight.py PREFIX`, `ad_score.py`, `firecost.py
+TAG DAYS`, `runout.py`. Run logs and timelines: `tools/campsim/runs/save0-TAG-sN.log/.jsonl` (timeline unit fields: 0 id, 1 kind, 2 team, 3 x,
+4 y, 5 vehicles, 7 moving, 9 orders, 10 tactic, 11 supply, 12 objective id, 13-14 objective xy, 15-16 destination, 17 flags, 19 role). Korea
+anchors (Kaesong 234, P'Yongyang 260, the 28-link Kaesong -> P'Yongyang chain) and a chain-progress helper: `ff-bench\plan\korea_chain.py`.
+
+**Open next steps (the user's last questions).**
+1. Done (all summarized in [SUPPLY-DESIGN.md](doc/campaign/SUPPLY-DESIGN.md)):
+   - Mobile ROK AAA reversible test (`pkab-air`); `WeaponMaxAlt=2` (`pkm2-air`); 2D logic audit + `UnitLogicFixes`/`AirDetectFixes`/`SupplyLogicFixes`/`OffSupCheat`/`RailFixes`/`SeparatedEconomy`.
+   - Validated across **3 theaters** (Korea `save0`, Israel 2012 `save1`, Israel Classic `save1` with 75 vs 107 brigades) — all `AUDIT2D` bugs at 0, zero crashes, zero baseline drift.
+   - Player-lever surveys with `SeparatedEconomy=1`:
+     - **Korea `save0` (defending DPRK):** Army Bases `-24.7 h` (`p=0.0003`), Power Grid `-21.2 h` (`p=0.0072`), OCA `-16.3 h` (`p=0.0282`), Depots `-11.8 h`, Factories+Ports `-6.8 h`.
+     - **Israel 2012 `save1` (attacking Arab coalition):** OCA 83% holds (`p=0.0054`), Depots 71% (`p=0.0415`), Power Grid 63%, Army Bases 58%, Factories+Ports 54% (vs 38% baseline).
+2. Ready for user approval (ask before each):
+   - Commit the verified switches and docs on `ground-fuel`.
+   - Build a separate test game exe (e.g. `FFViper-campaign-test.exe`) with these default-off switches enabled in a test cfg to fly in-game.
+   - Optional future work: Naval AI / player ship orders (audited in session).
+
 ## Air fuel model (2026-11-09, branch campsim-gpu) — ported into the source, built in campsim, NOT deployed, not committed
 
 Stock FreeFalcon tracks a squadron's fuel but nothing ever tests it, so refineries (and airlift fuel, which is credited from nothing and made
