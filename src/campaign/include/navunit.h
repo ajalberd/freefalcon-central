@@ -279,4 +279,20 @@ TaskForceClass *NewTaskForce(int type);
 int TaskForceOrderStation(TaskForce tf, GridIndex tx, GridIndex ty);
 void TaskForceReleaseStation(TaskForce tf);
 
+// NTM tactical & maritime logistics helpers (navunit.cpp -> ntm.cpp)
+int NavalFindWaterNear(GridIndex cx, GridIndex cy, int minR, int maxR,
+                       GridIndex *outX, GridIndex *outY);
+int NavalOrderMove(TaskForce tf, GridIndex tx, GridIndex ty, int newOrder);
+void NavalConvoyTick(Team owner);
+
+// campsim diagnostics for NavalFixes / NavalTactics:
+// [0] carrier hull kills zapped, [1] carrier squadrons synced, [2] NTM attack orders,
+// [3] NTM bombard orders, [4] NTM carrier retreats, [5] objective bombard targets picked,
+// [6] sea-supply hops hit by port damage/blockade, [7] player/allied dock resupplies
+extern int gNavalFixDiag[8][8];
+
+// campsim diagnostics for NavalConvoys:
+// [0] convoys spawned, [1] fuel deliveries, [2] supply deliveries, [3] total fuel+supply delivered
+extern int gNavalConvoyDiag[8][4];
+
 #endif

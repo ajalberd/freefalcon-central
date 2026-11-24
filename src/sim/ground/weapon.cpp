@@ -709,6 +709,17 @@ int GroundClass::GunTrack(void)
          7.0f ) ); // scale
          */
         DrawableParticleSys::PS_AddParticleEx((SFX_GUN_SMOKE + 1), &pos, &vec);
+        {
+            extern bool g_bGroundCombatVfx;
+            if (g_bGroundCombatVfx)
+            {
+                extern void TerrainClipmap_AddBattleLight(float, float, float, float, float, float, float, float, float);
+                Tpoint fpos = { XPos(), YPos(), ZPos() - 5.0f };
+                Tpoint zvec = { 0.0f, 0.0f, 0.0f };
+                DrawableParticleSys::PS_AddParticleEx((SFX_GROUND_FLASH + 1), &fpos, &zvec);
+                TerrainClipmap_AddBattleLight(fpos.x, fpos.y, fpos.z - 8.0f, 950.0f, 1.0f, 0.68f, 0.26f, 2.2f, 0.30f);
+            }
+        }
         /*
          pos.x = XPos() + gunDmx[0][0] * 8.0f;
          pos.y = YPos() + gunDmx[0][1] * 8.0f;

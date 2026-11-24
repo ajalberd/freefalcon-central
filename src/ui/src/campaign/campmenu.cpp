@@ -33,6 +33,7 @@
 #include "classtbl.h"
 #include "textids.h"
 #include "fflog.h" // Artscout - 2026: "Build package" submenu trace
+#include "playerop.h"
 #include "falcsess.h" // Artscout - 2026: FalconLocalSession, for the player's team
 #include "navunit.h" // Artscout - 2026: TaskForceOrderStation
 #include "campterr.h" // GetCover
@@ -794,6 +795,45 @@ void MenuToggleRailCB(long, short, C_Base *)
     FilterSaveStuff::SaveFilters();
 }
 
+static bool g_bShowAllPkgRoutes = false;
+
+void MenuToggleAllPkgsCB(long, short, C_Base *)
+{
+    extern bool g_bCampaignUiFixes;
+    extern void ShowPackageWPs(VU_ID package);
+    extern void HidePackageWPs(VU_ID package);
+    extern VU_ID gCurrentFlightID;
+
+    if (not g_bCampaignUiFixes)
+        return;
+
+    C_PopupList *menu = gPopupMgr->GetMenu(MAP_POP);
+    if (not menu or not gMapMgr or not AllAirList)
+        return;
+
+    g_bShowAllPkgRoutes = menu->GetItemState(MID_CAMP_ALL_PKGS) ? true : false;
+    const Team myTeam = FalconLocalSession ? FalconLocalSession->GetTeam() : 0;
+
+    VuListIterator it(AllAirList);
+    for (Unit u = (Unit)it.GetFirst(); u; u = (Unit)it.GetNext())
+    {
+        if (not u->IsPackage() or u->IsDead())
+            continue;
+        Package pkg = (Package)u;
+        if (not pkg->Final() or pkg->GetTeam() not_eq myTeam)
+            continue;
+        if (g_bShowAllPkgRoutes)
+            ShowPackageWPs(pkg->Id());
+        else
+            HidePackageWPs(pkg->Id());
+    }
+
+    if (not g_bShowAllPkgRoutes and gCurrentFlightID not_eq FalconNullId)
+        gMapMgr->SetCurrentWaypointList(gCurrentFlightID);
+
+    gMapMgr->DrawMap();
+}
+
 void MenuSetCirclesCB(long, short, C_Base *)
 {
     using namespace FilterSaveStuff; // Retro 26/10/03. Here I take note if a threat filter is enabled or disabled.
@@ -865,6 +905,20 @@ void MenuToggleTroupBoundariesCB(long, short, C_Base *)
 
 void MenuToggleMovementArrowsCB(long, short, C_Base *)
 {
+    using namespace FilterSaveStuff;
+    extern bool g_bCampaignUiFixes;
+    extern bool g_bCampBattleOverlay;
+
+    if (not g_bCampaignUiFixes)
+        return;
+
+    C_PopupList *menu = gPopupMgr->GetMenu(MAP_POP);
+    if (not menu or not gMapMgr)
+        return;
+
+    g_bCampBattleOverlay = menu->GetItemState(MID_CAMP_BATTLES) ? true : false;
+    gMapMgr->ShowCampaignOverlay(campLayer);
+    gMapMgr->DrawMap();
 }
 
 // THE MAJOR CHANGE to this routine is making it support being called from
@@ -1109,6 +1163,15 @@ void SteerPointMenuOpenCB(C_Base *, C_Base *)
     wp = GetSelectedWayPoint();
 
     menu = gPopupMgr->GetMenu(STEERPOINT_POP);
+
+    if (menu)
+    {
+        extern bool g_bCampaignUiFixes;
+        if (g_bCampaignUiFixes)
+            menu->SetItemFlagBitOn(MID_DETAILS, C_BIT_INVISIBLE);
+        else
+            menu->SetItemFlagBitOff(MID_DETAILS, C_BIT_INVISIBLE);
+    }
 
     if (menu and wp)
     {
@@ -1464,8 +1527,78 @@ void MenuUnitStatusCB(long, short, C_Base *)
     }
 }
 
+static VU_ID CampaignPopupEntityID(C_Base *caller);
+
 void MenuShowSquadronsCB(long, short, C_Base *)
 {
+    extern bool g_bCampaignUiFixes;
+    if (not g_bCampaignUiFixes)
+        return;
+
+    C_Base *caller = gPopupMgr->GetCallingControl();
+    VU_ID objId = CampaignPopupEntityID(caller);
+    gPopupMgr->CloseMenu();
+
+    CampEntity ent = (CampEntity)vuDatabase->Find(objId);
+    if (ent and ent->IsObjective() and AllAirList)
+    {
+        Squadron bestSq = NULL;
+        int bestScore = -1;
+        Team myTeam = FalconLocalSession ? FalconLocalSession->GetTeam() : 0;
+        VuListIterator it(AllAirList);
+
+        for (Unit u = (Unit)it.GetFirst(); u; u = (Unit)it.GetNext())
+        {
+            if (not u->IsSquadron() or u->IsDead())
+                continue;
+            Squadron sq = (Squadron)u;
+            if (sq->GetUnitAirbaseID() not_eq objId)
+                continue;
+
+            const bool friendly = (sq->GetTeam() == myTeam);
+            const bool spotted = (TheCampaign.Flags bitand CAMP_TACTICAL_EDIT) or
+                                 friendly or sq->GetIdentified(myTeam);
+            if (not spotted)
+                continue;
+
+            int score = 1;
+            if (friendly)
+                score += 10;
+            if (sq->Id() == FalconLocalSession->GetPlayerSquadronID())
+                score += 100;
+            else if (friendly and
+                     (TheCampaign.NumberOfValidTypes == CAMP_FLY_ANY_AIRCRAFT or
+                      TheCampaign.IsValidAircraftType(sq)))
+                score += 20;
+
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestSq = sq;
+            }
+        }
+
+        if (bestSq)
+        {
+            SetupSquadronInfoWindow(bestSq->Id());
+            return;
+        }
+    }
+
+    // Fallback: open Order of Battle window so the user can inspect squadrons
+    if (gMainHandler)
+    {
+        for (C_Window *w = gMainHandler->_GetFirstWindow(); w;
+             w = gMainHandler->_GetNextWindow(w))
+        {
+            C_Button *btn = (C_Button *)w->FindControl(CAMP_OOB_BUTTON);
+            if (btn and btn->GetCallback())
+            {
+                btn->GetCallback()(btn->GetID(), C_TYPE_LMOUSEUP, btn);
+                break;
+            }
+        }
+    }
 }
 
 void MenuOpenWpWindowCB(long, short, C_Base *)
@@ -1482,11 +1615,23 @@ void MenuLockCB(long ID, short, C_Base *)
 
     if (wp)
     {
+        extern bool g_bCampaignUiFixes;
+
         if (ID == MID_LOCK_TOS)
-            wp->SetWPFlag(WPF_TIME_LOCKED);
+        {
+            if (g_bCampaignUiFixes and (wp->GetWPFlags() bitand WPF_TIME_LOCKED))
+                wp->UnSetWPFlag(WPF_TIME_LOCKED);
+            else
+                wp->SetWPFlag(WPF_TIME_LOCKED);
+        }
 
         if (ID == MID_LOCK_SPEED)
-            wp->SetWPFlag(WPF_SPEED_LOCKED);
+        {
+            if (g_bCampaignUiFixes and (wp->GetWPFlags() bitand WPF_SPEED_LOCKED))
+                wp->UnSetWPFlag(WPF_SPEED_LOCKED);
+            else
+                wp->SetWPFlag(WPF_SPEED_LOCKED);
+        }
 
         refresh_waypoint(wp);
     }
@@ -2254,7 +2399,11 @@ static VU_ID CampaignPopupEntityID(C_Base *caller)
     if (not caller)
         return FalconNullId;
 
-    if (caller->_GetCType_() == _CNTL_MAPICON_)
+    if (caller->_GetCType_() == _CNTL_FLIGHT_)
+        return ((C_ATO_Flight *)caller)->GetVUID();
+    else if (caller->_GetCType_() == _CNTL_PACKAGE_)
+        return ((C_ATO_Package *)caller)->GetVUID();
+    else if (caller->_GetCType_() == _CNTL_MAPICON_)
         urec = (UI_Refresher *)gGps->Find(((C_MapIcon *)caller)->GetIconID());
     else if (caller->_GetCType_() == _CNTL_DRAWLIST_)
         urec = (UI_Refresher *)gGps->Find(((C_DrawList *)caller)->GetIconID());
@@ -2263,7 +2412,13 @@ static VU_ID CampaignPopupEntityID(C_Base *caller)
         TREELIST *item = ((C_TreeList *)caller)->GetLastItem();
 
         if (item)
+        {
+            if (item->Item_ and item->Item_->_GetCType_() == _CNTL_FLIGHT_)
+                return ((C_ATO_Flight *)item->Item_)->GetVUID();
+            if (item->Item_ and item->Item_->_GetCType_() == _CNTL_PACKAGE_)
+                return ((C_ATO_Package *)item->Item_)->GetVUID();
             urec = (UI_Refresher *)gGps->Find(item->ID_);
+        }
     }
 
     return urec ? urec->GetID() : FalconNullId;
@@ -2323,8 +2478,20 @@ static int CampaignFilePackage(VU_ID squadronID, int role, int size)
 
     mis.mission = static_cast<uchar>(role);
     mis.aircraft = static_cast<uchar>(size);
-    mis.tot_type = TYPE_NE;
-    mis.tot = TheCampaign.CurrentTime + CampaignMinutes;
+    {
+        extern int g_nCampaignPkgPreRampMins;
+        if (g_nCampaignPkgPreRampMins > 0)
+        {
+            const int leadMins = max(2, PlayerOptionsClass::RAMP_MINUTES + g_nCampaignPkgPreRampMins);
+            mis.tot_type = TOT_TAKEOFF;
+            mis.tot = TheCampaign.CurrentTime + leadMins * CampaignMinutes;
+        }
+        else
+        {
+            mis.tot_type = TYPE_NE;
+            mis.tot = TheCampaign.CurrentTime + CampaignMinutes;
+        }
+    }
 
     pkg->SetUnitDestination(gCampPkgX, gCampPkgY);
     pkg->SetLocation(gCampPkgX, gCampPkgY);
@@ -2354,8 +2521,16 @@ static int CampaignFilePackage(VU_ID squadronID, int role, int size)
 
     // Take off from now rather than hold a time on target: a package built by hand is wanted as
     // soon as it can fly, and the campaign clock is running while the menu is open.
-    mis.tot_type = TOT_TAKEOFF;
-    mis.tot = TheCampaign.CurrentTime + CampaignMinutes;
+    // Preserve g_nCampaignPkgPreRampMins lead time when enabled under g_bCampaignUiFixes.
+    {
+        extern bool g_bCampaignUiFixes;
+        extern int g_nCampaignPkgPreRampMins;
+        if (not g_bCampaignUiFixes or g_nCampaignPkgPreRampMins <= 0)
+        {
+            mis.tot_type = TOT_TAKEOFF;
+            mis.tot = TheCampaign.CurrentTime + CampaignMinutes;
+        }
+    }
     mis.flags or_eq REQF_ALLOW_ERRORS bitor REQF_TE_MISSION;
 
     GridIndex hx, hy;
@@ -2469,7 +2644,8 @@ void CampaignPackageMenuRebuild(C_PopupList *menu, C_Base *caller)
         return; // this menu does not carry the item
     }
 
-    if (not g_bCampaignAddMission)
+    extern bool g_bCampaignUiFixes;
+    if (not g_bCampaignAddMission or g_bCampaignUiFixes)
     {
         menu->SetItemFlagBitOn(MID_CAMP_PACKAGE, C_BIT_INVISIBLE);
         return;
@@ -2735,6 +2911,122 @@ void CampaignPackageMenuAttach(C_PopupList *menu)
     }
 }
 
+// Artscout - 2026: right-click a friendly flight in the ATO (or map) -> "Join Squadron".
+static VU_ID gJoinFlightID = FalconNullId;
+
+static void MenuJoinSquadronCB(long, short hittype, C_Base *)
+{
+    if (hittype not_eq C_TYPE_LMOUSEUP)
+        return;
+
+    gPopupMgr->CloseMenu();
+
+    CampEntity ent = (CampEntity)vuDatabase->Find(gJoinFlightID);
+    if (not ent or not ent->IsFlight())
+        return;
+
+    extern BOOL JoinFlightFromATO(Flight flight);
+    JoinFlightFromATO((Flight)ent);
+}
+
+static void JoinSquadronAttach(C_PopupList *menu)
+{
+    if (not menu)
+        return;
+    static _TCHAR lblJoin[] = "Join Squadron";
+    if (menu->AddItem(MID_CAMP_JOIN_SQUADRON, C_TYPE_ITEM, lblJoin, 0))
+    {
+        menu->SetCallback(MID_CAMP_JOIN_SQUADRON, MenuJoinSquadronCB);
+        menu->SetItemFlagBitOn(MID_CAMP_JOIN_SQUADRON, C_BIT_INVISIBLE);
+    }
+}
+
+static bool CampMenuFlightFlyable(Flight fl)
+{
+    if (not fl)
+        return false;
+    if (TheCampaign.NumberOfValidTypes == CAMP_FLY_ANY_AIRCRAFT)
+        return true;
+    Unit sq = fl->GetUnitSquadron();
+    return sq ? (TheCampaign.IsValidAircraftType(sq) != 0) : false;
+}
+
+static Flight FindJoinableFlightInEntity(CampEntity ent)
+{
+    if (not ent or ent->IsDead())
+        return NULL;
+
+    extern bool g_bCampaignUiFixes;
+    Team myTeam = FalconLocalSession ? FalconLocalSession->GetTeam() : 0;
+
+    if (ent->IsFlight())
+    {
+        Flight fl = (Flight)ent;
+        if (fl->Final() and fl->GetTotalVehicles() > 0 and fl->GetTeam() == myTeam)
+        {
+            if (not g_bCampaignUiFixes or CampMenuFlightFlyable(fl))
+                return fl;
+        }
+        return NULL;
+    }
+
+    if (g_bCampaignUiFixes and ent->IsPackage())
+    {
+        Package pkg = (Package)ent;
+        if (not pkg->Final() or pkg->GetTeam() not_eq myTeam)
+            return NULL;
+
+        for (Flight fl = (Flight)pkg->GetFirstUnitElement(); fl;
+             fl = (Flight)pkg->GetNextUnitElement())
+        {
+            if (not fl->IsDead() and fl->Final() and fl->GetTotalVehicles() > 0 and
+                fl->GetTeam() == myTeam and CampMenuFlightFlyable(fl))
+            {
+                return fl;
+            }
+        }
+    }
+
+    return NULL;
+}
+
+static void JoinSquadronRefresh(C_PopupList *menu, C_Base *caller)
+{
+    if (not menu)
+        return;
+    gJoinFlightID = FalconNullId;
+    menu->SetItemFlagBitOn(MID_CAMP_JOIN_SQUADRON, C_BIT_INVISIBLE);
+
+    if ((TheCampaign.Flags bitand CAMP_TACTICAL_EDIT) or not caller)
+        return;
+
+    extern bool g_bCampaignUiFixes;
+    extern VU_ID gSelectedATOFlight;
+    VU_ID id = CampaignPopupEntityID(caller);
+    if (id == FalconNullId and gSelectedATOFlight not_eq FalconNullId)
+    {
+        // Under g_bCampaignUiFixes, only fall back to gSelectedATOFlight when invoked from a tree
+        // control (ATO/OOB), never when right-clicking bare map or unrelated map icons.
+        if (not g_bCampaignUiFixes or caller->_GetCType_() == _CNTL_TREELIST_)
+            id = gSelectedATOFlight;
+    }
+    CampEntity ent = (CampEntity)vuDatabase->Find(id);
+    Flight fl = FindJoinableFlightInEntity(ent);
+    if (fl)
+    {
+        gJoinFlightID = fl->Id();
+        menu->SetItemFlagBitOff(MID_CAMP_JOIN_SQUADRON, C_BIT_INVISIBLE);
+    }
+}
+
+static void PackageMenuOpenCB(C_Base *themenu, C_Base *caller)
+{
+    if (not themenu or not caller)
+        return;
+    C_PopupList *menu = (C_PopupList *)themenu;
+    JoinSquadronRefresh(menu, caller);
+}
+
 // Artscout - 2026: orders for the selected task force. Select a ship (its route is drawn), then
 // right-click open water: "Send <ship> here" sails it there by a water route and holds it; a ship
 // on station gets "Resume patrol". Like Build package these items are added at hookup.
@@ -2882,7 +3174,54 @@ static long CampaignMapTip(long iconID)
 
         at = sprintf(text, "%s", name);
 
-        if (e->IsUnit())
+        if (e->IsPackage())
+        {
+            extern bool g_bCampaignUiFixes;
+            if (g_bCampaignUiFixes)
+            {
+                extern void GetMissionTarget(Package curpackage, Flight curflight, _TCHAR Buffer[]);
+                Package pkg = (Package)e;
+                Flight lead = (Flight)pkg->GetFirstUnitElement();
+                if (lead)
+                {
+                    int mt = lead->GetUnitMission();
+                    _TCHAR tgt[96] = {0};
+                    GetMissionTarget(pkg, lead, tgt);
+                    CampaignTime tot = lead->GetUnitTOT();
+                    if (not tot and pkg->GetMissionRequest())
+                        tot = pkg->GetMissionRequest()->tot;
+                    _TCHAR tbuf[20] = {0};
+                    if (tot)
+                    {
+                        GetTimeString(tot, tbuf, FALSE);
+                        if (_tcslen(tbuf) >= 5 and tbuf[2] == ':')
+                            tbuf[5] = 0;
+                    }
+                    at = sprintf(text, "Pkg %d - %s", (int)pkg->GetCampID(), MissStr[mt]);
+                    if (tgt[0])
+                        at += sprintf(&text[at], " -> %s", tgt);
+                    if (tbuf[0])
+                        at += sprintf(&text[at], " (%s)", tbuf);
+
+                    VehicleClassDataType *vc = GetVehicleClassData(lead->GetVehicleID(0));
+                    if (vc and vc->Name)
+                        at += sprintf(&text[at], " - %dx %s", (int)lead->GetTotalVehicles(), vc->Name);
+
+                    Unit sq = lead->GetUnitSquadron();
+                    if (sq)
+                    {
+                        _TCHAR sqName[48] = {0};
+                        sq->GetName(sqName, 40, FALSE);
+                        if (sqName[0])
+                            at += sprintf(&text[at], " (%s)", sqName);
+                    }
+
+                    if (FindJoinableFlightInEntity(pkg))
+                        at += sprintf(&text[at], " [R-click: Join]");
+                }
+            }
+        }
+        else if (e->IsUnit())
         {
             Unit u = (Unit)e;
             VehicleClassDataType *vc = GetVehicleClassData(u->GetVehicleID(0));
@@ -2898,6 +3237,29 @@ static long CampaignMapTip(long iconID)
 
             if (full > 0)
                 at += sprintf(&text[at], " - %d%% strength", (u->GetTotalVehicles() * 100 + full / 2) / full);
+
+            {
+                extern bool g_bCampaignUiFixes;
+                if (g_bCampaignUiFixes and u->IsFlight())
+                {
+                    extern void GetMissionTarget(Package curpackage, Flight curflight, _TCHAR Buffer[]);
+                    Flight fl = (Flight)u;
+                    Package pkg = (Package)fl->GetUnitParent();
+                    _TCHAR tgt[96] = {0};
+                    GetMissionTarget(pkg, fl, tgt);
+                    if (tgt[0])
+                        at += sprintf(&text[at], " -> %s", tgt);
+                    WayPoint firstWp = fl->GetFirstUnitWP();
+                    if (firstWp)
+                    {
+                        _TCHAR tbuf[20] = {0};
+                        GetTimeString(firstWp->GetWPDepartureTime(), tbuf, FALSE);
+                        if (_tcslen(tbuf) >= 5 and tbuf[2] == ':')
+                            tbuf[5] = 0;
+                        at += sprintf(&text[at], " (T/O %s)", tbuf);
+                    }
+                }
+            }
 
             extern bool g_bSeparatedEconomy;
             if (g_bSeparatedEconomy and u->IsBattalion())
@@ -2959,10 +3321,27 @@ static long CampaignMapTip(long iconID)
 
             at += sprintf(&text[at], " - supply %d%%", tf->GetUnitSupply());
 
+            const int st = tf->GetSType();
+            const bool isTanker = (st == STYPE_UNIT_SEA_TANKER);
+            const bool isCargo = (st == STYPE_UNIT_SEA_SUPPLY or
+                                  st == STYPE_UNIT_SEA_TRANSPORT);
             if (tf->GetUnitOrders() == NORD_STATION)
                 at += sprintf(&text[at], " - on station");
             else if (tf->GetUnitOrders() == NORD_TRANSPORT)
-                at += sprintf(&text[at], " - under way to port");
+            {
+                if (isTanker)
+                    at += sprintf(&text[at], " - fuel convoy (loaded)");
+                else if (isCargo)
+                    at += sprintf(&text[at], " - supply convoy (loaded)");
+                else
+                    at += sprintf(&text[at], " - under way to port");
+            }
+            else if (tf->GetUnitOrders() == NORD_ATTACK)
+                at += sprintf(&text[at], " - intercepting");
+            else if (tf->GetUnitOrders() == NORD_BOMBARD)
+                at += sprintf(&text[at], " - shore bombardment");
+            else if ((isTanker or isCargo) and tf->GetCurrentUnitWP())
+                at += sprintf(&text[at], " - returning to rear port");
         }
 
         if (TeamInfo[e->GetTeam()])
@@ -3277,7 +3656,22 @@ void MapMenuOpenCB(C_Base *themenu, C_Base *caller)
     menu = (C_PopupList *)themenu;
 
     CampaignPackageMenuRebuild(menu, caller);
+    JoinSquadronRefresh(menu, caller);
     NavalStationRefresh(menu);
+
+    {
+        extern bool g_bCampaignUiFixes;
+        if (g_bCampaignUiFixes and not(TheCampaign.Flags bitand CAMP_TACTICAL_EDIT))
+        {
+            menu->SetItemFlagBitOff(MID_CAMP_ALL_PKGS, C_BIT_INVISIBLE);
+            menu->SetItemFlagBitOff(MID_CAMP_BATTLES, C_BIT_INVISIBLE);
+        }
+        else
+        {
+            menu->SetItemFlagBitOn(MID_CAMP_ALL_PKGS, C_BIT_INVISIBLE);
+            menu->SetItemFlagBitOn(MID_CAMP_BATTLES, C_BIT_INVISIBLE);
+        }
+    }
 
     // Enable certain stuff for TE VC window
     if (caller->Parent_->GetID() == TAC_VC_WIN)
@@ -3316,6 +3710,7 @@ void OpenUnitMenuCB(C_Base *themenu, C_Base *caller)
     menu = (C_PopupList *)themenu;
 
     CampaignPackageMenuRebuild(menu, caller);
+    JoinSquadronRefresh(menu, caller);
 
     if (menu)
     {
@@ -3387,6 +3782,7 @@ void OpenNavalMenuCB(C_Base *themenu, C_Base *caller)
     menu = (C_PopupList *)themenu;
 
     CampaignPackageMenuRebuild(menu, caller);
+    JoinSquadronRefresh(menu, caller);
 
     if (menu)
     {
@@ -3484,6 +3880,7 @@ void ObjMenuOpenCB(C_Base *themenu, C_Base *caller)
     menu = (C_PopupList *)themenu;
 
     CampaignPackageMenuRebuild(menu, caller);
+    JoinSquadronRefresh(menu, caller);
 
     if (isAirbase) // Airbase
     {
@@ -3704,6 +4101,30 @@ void HookupCampaignMenus()
             }
         }
 
+        // Toggle all friendly package strike routes on the map (gated on g_bCampaignUiFixes)
+        {
+            static _TCHAR lblAllPkgs[] = "All strike routes";
+
+            if (menu->AddItem(MID_CAMP_ALL_PKGS, C_TYPE_TOGGLE, lblAllPkgs, 0))
+            {
+                menu->SetCallback(MID_CAMP_ALL_PKGS, MenuToggleAllPkgsCB);
+                menu->SetItemState(MID_CAMP_ALL_PKGS, 0);
+                menu->SetItemFlagBitOn(MID_CAMP_ALL_PKGS, C_BIT_INVISIBLE);
+            }
+        }
+
+        // Toggle active ground battle hotspots and offensive push arrows (gated on g_bCampaignUiFixes)
+        {
+            static _TCHAR lblBattles[] = "Battles & pushes";
+
+            if (menu->AddItem(MID_CAMP_BATTLES, C_TYPE_TOGGLE, lblBattles, 0))
+            {
+                menu->SetCallback(MID_CAMP_BATTLES, MenuToggleMovementArrowsCB);
+                menu->SetItemState(MID_CAMP_BATTLES, 0);
+                menu->SetItemFlagBitOn(MID_CAMP_BATTLES, C_BIT_INVISIBLE);
+            }
+        }
+
         CampaignPackageMenuAttach(menu);
         NavalStationAttach(menu);
     }
@@ -3716,6 +4137,7 @@ void HookupCampaignMenus()
 
         menu->SetCallback(MID_RECON, MenuReconCB);
         menu->SetCallback(MID_STATUS, MenuStatusCB);
+        menu->SetCallback(MID_SQUADRONS, MenuShowSquadronsCB);
         menu->SetCallback(MID_ADD_FLIGHT, MenuAddUnitCB);
         menu->SetCallback(MID_ADD_PACKAGE, MenuAddUnitCB);
         menu->SetCallback(MID_ADD_BATTALION, MenuAddUnitCB);
@@ -3723,6 +4145,7 @@ void HookupCampaignMenus()
         menu->SetCallback(MID_ADD_VC, MenuAddVCCB);
         CampaignPackageMenuAttach(
             menu); // Artscout - 2026: the campaign's own package builder
+        JoinSquadronAttach(menu);
         menu->SetCallback(MID_TEAM_0, MenuSetOwnerCB);
         menu->SetCallback(MID_TEAM_1, MenuSetOwnerCB);
         menu->SetCallback(MID_TEAM_2, MenuSetOwnerCB);
@@ -3760,6 +4183,7 @@ void HookupCampaignMenus()
         menu->SetCallback(MID_ADD_VC, MenuAddVCCB);
         CampaignPackageMenuAttach(
             menu); // Artscout - 2026: the campaign's own package builder
+        JoinSquadronAttach(menu);
         menu->SetCallback(MID_TEAM_0, MenuSetOwnerCB);
         menu->SetCallback(MID_TEAM_1, MenuSetOwnerCB);
         menu->SetCallback(MID_TEAM_2, MenuSetOwnerCB);
@@ -3784,6 +4208,7 @@ void HookupCampaignMenus()
         menu->SetCallback(MID_ADD_VC, MenuAddVCCB);
         CampaignPackageMenuAttach(
             menu); // Artscout - 2026: the campaign's own package builder
+        JoinSquadronAttach(menu);
         menu->SetCallback(MID_TEAM_0, MenuSetOwnerCB);
         menu->SetCallback(MID_TEAM_1, MenuSetOwnerCB);
         menu->SetCallback(MID_TEAM_2, MenuSetOwnerCB);
@@ -3808,6 +4233,7 @@ void HookupCampaignMenus()
         menu->SetCallback(MID_ADD_VC, MenuAddVCCB);
         CampaignPackageMenuAttach(
             menu); // Artscout - 2026: the campaign's own package builder
+        JoinSquadronAttach(menu);
         menu->SetCallback(MID_TEAM_0, MenuSetOwnerCB);
         menu->SetCallback(MID_TEAM_1, MenuSetOwnerCB);
         menu->SetCallback(MID_TEAM_2, MenuSetOwnerCB);
@@ -3822,12 +4248,14 @@ void HookupCampaignMenus()
 
     if (menu)
     {
+        menu->SetOpenCallback(PackageMenuOpenCB);
         menu->SetCallback(MID_RECON, MenuReconCB);
         menu->SetCallback(MID_SHOW_FLIGHTS, MenuEditPackageCB);
         menu->SetCallback(MID_DELETE_UNIT, MenuUnitDeleteCB);
         menu->SetCallback(MID_ADD_FLIGHT, MenuAddUnitCB);
         menu->SetCallback(MID_ADD_PACKAGE, MenuAddUnitCB);
         menu->SetCallback(MID_ADD_VC, MenuAddVCCB);
+        JoinSquadronAttach(menu);
     }
 
     menu = gPopupMgr->GetMenu(STEERPOINT_POP);

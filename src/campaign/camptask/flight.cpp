@@ -3891,10 +3891,14 @@ int CheckValidType(CampEntity u, CampEntity e)
             return FALSE;
     }
     // 2002-02-11 ADDED BY S.G. Only carrier and battleships uses/sets GCI
+    // NavalFixes: Aegis cruisers and destroyers also provide naval GCI spotting
     else if (u->IsTaskForce())
     {
-        if (u->GetSType() not_eq STYPE_UNIT_BATTLESHIP and
-            u->GetSType() not_eq STYPE_UNIT_CARRIER)
+        extern bool g_bNavalFixes;
+        const int st = u->GetSType();
+        if (st not_eq STYPE_UNIT_BATTLESHIP and st not_eq STYPE_UNIT_CARRIER and
+            not(g_bNavalFixes and
+                (st == STYPE_UNIT_CRUISER or st == STYPE_UNIT_DESTROYER)))
             return FALSE;
     }
 
@@ -6322,6 +6326,14 @@ int FlightClass::AirbaseOperational(Objective airbase)
     if (airbase->IsUnit())
     {
         // JB carrier
+        extern bool g_bNavalFixes;
+        if (g_bNavalFixes)
+        {
+            Unit u = (Unit)airbase;
+            if (u->IsDead() or u->GetNumVehicles(0) <= 0 or
+                not GetRoE(u->GetTeam(), GetTeam(), ROE_AIR_USE_BASES))
+                return FALSE;
+        }
         return TRUE;
     }
 

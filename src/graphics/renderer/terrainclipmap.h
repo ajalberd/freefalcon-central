@@ -51,7 +51,18 @@ struct TerrainClipConstants
     unsigned int wShadowSlot[4];  // x = the map's bindless slot (~0 = none)
     // Artscout - 2026: sunrise/sunset horizon glow for the fog: xyz = toward the sun, w = strength. MUST match gHorizonGlow.
     float horizonGlow[4];
+    // Artscout - 2026: dynamic ground-combat flash/fire point lights for night & day terrain illumination.
+    // MUST match gBattleLightCount / gBattleLightsPos / gBattleLightsCol at the end of cbTerrain.
+    unsigned int battleLightCount[4]; // x = active count (0..16), yzw = pad
+    float battleLightsPos[16][4];     // xyz = camera-relative world feet, w = radius (feet)
+    float battleLightsCol[16][4];     // rgb = warm flash/fire tint, w = intensity
 };
+
+// Register a short-lived dynamic terrain point light (artillery flash, tank muzzle blast, burning wreck).
+// World coordinates in feet (same frame as camPos/eyePos, Z down). Safe no-op if durationSec <= 0.
+void TerrainClipmap_AddBattleLight(float wx, float wy, float wz,
+                                   float radiusFt, float r, float g, float b,
+                                   float intensity, float durationSec);
 
 // Per-frame: stream in whatever the camera uncovered, rebuild the rings and the
 // constants. False = nothing to draw this frame (no device support, no data yet).

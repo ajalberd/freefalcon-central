@@ -2577,6 +2577,18 @@ void RefreshMapEventList(long winID, long client)
     }
 }
 
+static void NewsEventClickCB(long, short hittype, C_Base *control)
+{
+    extern C_Map *gMapMgr;
+    if (hittype not_eq C_TYPE_LMOUSEUP or not control or not gMapMgr)
+        return;
+
+    const short gx = static_cast<short>(control->GetUserNumber(0));
+    const short gy = static_cast<short>(control->GetUserNumber(1));
+    if (gx > 0 or gy > 0)
+        gMapMgr->CenterOnGrid(gx, gy);
+}
+
 void RefreshEventList()
 {
     CampUIEventElement *evt;
@@ -2584,6 +2596,7 @@ void RefreshEventList()
     C_Text *txt;
     _TCHAR buffer[10];
     short y, wrap_w, i;
+    extern bool g_bCampaignUiFixes;
 
     win = gMainHandler->FindWindow(RVNTS_WIN);
 
@@ -2627,7 +2640,25 @@ void RefreshEventList()
                 txt->SetFGColor(0xe0e0e0);
                 txt->SetUserNumber(_UI95_DELGROUP_SLOT_, _UI95_DELGROUP_ID_);
                 win->AddControl(txt);
-                y += txt->GetH() + 2;
+
+                const short rowH = static_cast<short>(txt->GetH() + 2);
+                if (g_bCampaignUiFixes and (evt->x > 0 or evt->y > 0))
+                {
+                    C_Button *hit = new C_Button;
+                    hit->Setup(700000 + i, C_TYPE_NORMAL, 0, y);
+                    hit->SetWH(static_cast<short>(40 + wrap_w), rowH);
+                    hit->SetFixedHotSpot(1);
+                    hit->SetHotSpot(0, 0, static_cast<long>(40 + wrap_w),
+                                    static_cast<long>(rowH));
+                    hit->SetCallback(NewsEventClickCB);
+                    hit->SetUserNumber(0, evt->x);
+                    hit->SetUserNumber(1, evt->y);
+                    hit->SetUserNumber(_UI95_DELGROUP_SLOT_, _UI95_DELGROUP_ID_);
+                    hit->SetReady(1);
+                    win->AddControl(hit);
+                }
+
+                y += rowH;
             }
 
             delete evt->eventText;

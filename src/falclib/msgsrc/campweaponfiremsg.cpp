@@ -941,6 +941,56 @@ void DoDistanceVisualEffects(CampEntity shooter, CampEntity target,
     stype = Falcon4ClassTable[WeaponDataTable[weapon_id].Index]
                 .vuClassData.classInfo_[VU_STYPE];
 
+    extern bool g_bGroundCombatVfx;
+    if (g_bGroundCombatVfx)
+    {
+        const int nShots = min(max(shots * 2, 3), 12);
+        const float iv = max(interval, 1.5f);
+        if (stype == STYPE_AAA_GUN)
+        {
+            OTWDriver.AddSfxRequest(new SfxClass(SFX_DIST_ARMOR, &pos, &vec, min(nShots, 6), iv));
+            OTWDriver.AddSfxRequest(new SfxClass(SFX_DIST_AIRBURSTS, &tar, min(nShots, 8), iv));
+        }
+        else if (stype == STYPE_ARTILLERY or stype == STYPE_MORTAR)
+        {
+            // Battery muzzle flashes at shooter (&pos) + rolling artillery barrage at target (&tar)
+            OTWDriver.AddSfxRequest(new SfxClass(SFX_DIST_ARMOR, &pos, &vec, min(nShots, 6), iv * 1.5f));
+            OTWDriver.AddSfxRequest(new SfxClass(SFX_DIST_GROUNDBURSTS, &tar, nShots, iv));
+        }
+        else if (stype == STYPE_GUN or stype == STYPE_SMALLARMS)
+        {
+            // Tank / IFV / infantry fire & tracer arcs from shooter + impact splashes at target
+            OTWDriver.AddSfxRequest(new SfxClass(SFX_DIST_INFANTRY, &pos, &vec, min(nShots, 8), iv));
+            OTWDriver.AddSfxRequest(new SfxClass(SFX_DIST_GROUNDBURSTS, &tar, min(nShots, 6), iv * 1.5f));
+        }
+        else if (stype == STYPE_ROCKET or stype == STYPE_MISSILE_SURF_SURF)
+        {
+            // MLRS / SSM launch flashes & smoke streaks at shooter + salvo impacts at target
+            OTWDriver.AddSfxRequest(new SfxClass(SFX_DIST_ARMOR, &pos, &vec, min(nShots, 8), iv));
+            OTWDriver.AddSfxRequest(new SfxClass(SFX_DIST_GROUNDBURSTS, &tar, min(nShots, 8), iv));
+        }
+        else if (stype == STYPE_MISSILE_AIR_AIR or
+                 stype == STYPE_MISSILE_AIR_GROUND or
+                 stype == STYPE_MISSILE_ANTI_SHIP)
+        {
+            if (target->OnGround())
+                OTWDriver.AddSfxRequest(new SfxClass(SFX_DIST_GROUNDBURSTS, &tar, min(nShots, 6), iv));
+            else
+                OTWDriver.AddSfxRequest(new SfxClass(SFX_DIST_AIRBURSTS, &tar, min(nShots, 6), iv));
+        }
+        else if (stype == STYPE_MISSILE_SURF_AIR)
+        {
+            OTWDriver.AddSfxRequest(new SfxClass(SFX_DIST_SAMLAUNCHES, &pos, &vec, min(nShots, 4), iv));
+            OTWDriver.AddSfxRequest(new SfxClass(SFX_DIST_AIRBURSTS, &tar, min(nShots, 6), iv));
+        }
+        else if (stype == STYPE_BOMB or stype == STYPE_BOMB_GUIDED or
+                 stype == STYPE_BOMB_IRON or stype == STYPE_BOMB_GPS)
+        {
+            OTWDriver.AddSfxRequest(new SfxClass(SFX_DIST_GROUNDBURSTS, &tar, min(nShots, 6), iv));
+        }
+        return;
+    }
+
     if (stype == STYPE_AAA_GUN)
     {
         if (shortDist == FALSE)

@@ -485,6 +485,34 @@ static float PortCargoFactor(Objective port)
 
     if (gPortCargoStart[t] <= 0)
     {
+        extern bool g_bNavalFixes;
+        if (not g_bNavalFixes)
+        {
+            gPortDiag[t][2]++;
+            return 0.0F;
+        }
+    }
+
+    // NavalFixes: count allied cargo ships too (e.g. US tankers/transports supplying allied ROK/ROC ports)
+    int fleetNow = gPortCargoNow[t];
+    int fleetStart = gPortCargoStart[t];
+    {
+        extern bool g_bNavalFixes;
+        if (g_bNavalFixes)
+        {
+            for (int at = 1; at < NUM_TEAMS; at++)
+            {
+                if (at not_eq t and GetRoE(t, at, ROE_AIR_USE_BASES) == ROE_ALLOWED)
+                {
+                    fleetNow += gPortCargoNow[at];
+                    fleetStart += gPortCargoStart[at];
+                }
+            }
+        }
+    }
+
+    if (fleetStart <= 0)
+    {
         gPortDiag[t][2]++;
         return 0.0F;
     }
@@ -502,7 +530,7 @@ static float PortCargoFactor(Objective port)
         return 0.0F;
     }
 
-    const float share = (float)gPortCargoNow[t] / (float)gPortCargoStart[t];
+    const float share = (float)fleetNow / (float)fleetStart;
     gPortDiag[t][share >= 1.0F ? 0 : 1]++;
     return share > 1.0F ? 1.0F : share;
 }
@@ -1653,8 +1681,39 @@ int SendSupply(Objective s, Objective d, int *supply, int *fuel)
     float keep = 1.0F;
     const int s0 = *supply, f0 = *fuel;
 
+    extern bool g_bNavalFixes;
+    extern int gNavalFixDiag[8][8];
+
+    // Snapshot active combat TaskForces once per supply timestamp for fast sea-blockade checks
+    struct NavBlockadeEntry { GridIndex x, y; Team team; };
+    static CampaignTime s_navSnapTime = 0;
+    static std::vector<NavBlockadeEntry> s_navShips;
+    if (g_bNavalFixes and s_navSnapTime not_eq TheCampaign.CurrentTime)
+    {
+        s_navSnapTime = TheCampaign.CurrentTime;
+        s_navShips.clear();
+        VuListIterator uit(AllRealList);
+        for (Unit u = GetFirstUnit(&uit); u; u = GetNextUnit(&uit))
+        {
+            if (u->IsTaskForce() and not u->IsDead() and u->GetUnitSupply() > 0)
+            {
+                const int st = u->GetSType();
+                if (st not_eq STYPE_UNIT_SEA_TANKER and
+                    st not_eq STYPE_UNIT_SEA_TRANSPORT and
+                    st not_eq STYPE_UNIT_SEA_SUPPLY)
+                {
+                    NavBlockadeEntry e;
+                    u->GetLocation(&e.x, &e.y);
+                    e.team = u->GetTeam();
+                    s_navShips.push_back(e);
+                }
+            }
+        }
+    }
+
     for (i = 0; i < path.GetLength(); i++)
     {
+        Objective prev = c;
         n = path.GetDirection(i);
         c = c->GetNeighbor(n);
         type = c->GetType();
@@ -1676,6 +1735,80 @@ int SendSupply(Objective s, Objective d, int *supply, int *fuel)
                 AddSupply(c, *supply / 10, *fuel / 10);
                 *supply = *supply * (100 - l) / 100;
                 *fuel = *fuel * (100 - l) / 100;
+            }
+        }
+        else if (g_bNavalFixes and
+                 (type == TYPE_PORT or prev->GetType() == TYPE_PORT))
+        {
+            const bool isSeaHop =
+                (prev->GetNeighborCost(n, Naval) < 250 and
+                 prev->GetNeighborCost(n, Foot) >= 250);
+            if (isSeaHop or type == TYPE_PORT)
+            {
+                int portLoss = 0;
+                if (type == TYPE_PORT)
+                {
+                    int st = c->GetObjectiveStatus();
+                    if (st < 100)
+                        portLoss += (100 - (st > 0 ? st : 0)) / 2;
+                }
+                if (isSeaHop and prev->GetType() == TYPE_PORT)
+                {
+                    int st = prev->GetObjectiveStatus();
+                    if (st < 100)
+                        portLoss += (100 - (st > 0 ? st : 0)) / 2;
+                }
+
+                // Naval blockade: hostile combat warships patrolling near sea lane or port
+                int hostileWarships = 0, friendlyWarships = 0;
+                if (isSeaHop)
+                {
+                    GridIndex px, py, cx2, cy2;
+                    prev->GetLocation(&px, &py);
+                    c->GetLocation(&cx2, &cy2);
+                    GridIndex mx = (GridIndex)((px + cx2) / 2);
+                    GridIndex my = (GridIndex)((py + cy2) / 2);
+                    for (const auto &sh : s_navShips)
+                    {
+                        float dMin = Distance(sh.x, sh.y, cx2, cy2);
+                        float dMid = Distance(sh.x, sh.y, mx, my);
+                        float dPre = Distance(sh.x, sh.y, px, py);
+                        if (dMid < dMin) dMin = dMid;
+                        if (dPre < dMin) dMin = dPre;
+                        if (dMin <= 45.0F)
+                        {
+                            if (GetRoE(sh.team, team, ROE_NAVAL_FIRE) == ROE_ALLOWED)
+                                hostileWarships++;
+                            else if (sh.team == team or
+                                     GetRoE(sh.team, team, ROE_AIR_USE_BASES) == ROE_ALLOWED)
+                                friendlyWarships++;
+                        }
+                    }
+                    int netBlock = hostileWarships - friendlyWarships;
+                    if (netBlock > 0)
+                        portLoss += netBlock * 25;
+                }
+
+                if (portLoss > 90)
+                    portLoss = 90;
+
+                if (portLoss > 0)
+                {
+                    gNavalFixDiag[team % 8][6]++;
+                    if (g_bSupplyExactLoss)
+                    {
+                        keep *= (100 - portLoss) / 100.0F;
+                        *supply = FloatToInt32(s0 * keep + 0.5F);
+                        *fuel = FloatToInt32(f0 * keep + 0.5F);
+                        AddSupply(c, *supply / 10, *fuel / 10);
+                    }
+                    else
+                    {
+                        AddSupply(c, *supply / 10, *fuel / 10);
+                        *supply = *supply * (100 - portLoss) / 100;
+                        *fuel = *fuel * (100 - portLoss) / 100;
+                    }
+                }
             }
         }
 

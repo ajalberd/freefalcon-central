@@ -762,6 +762,15 @@ bool g_bSupplyLogicFixes = false; // supply/find/battalio: fix replacement-pool 
 int g_nOffSupCheat = 1; // team.cpp: 0 = no StartOffensive supply/replacement top-up (stock 1). "OffSupCheat".
 bool g_bRailFixes = false; // railnet.cpp: supply trains don't steal aircraft FuelAvail, supply allied battalions at railhead, fix s==1 truncation. "RailFixes".
 bool g_bSeparatedEconomy = false; // supply.cpp: Factories/Ports produce only (no Depot/ArmyBase production, no free AUTOMATIC_SUPPLY at 0 prod); Depots gate ground supply delivery; Army Bases gate ground replacements. "SeparatedEconomy".
+bool g_bGroundCombatVfx = false; // 3D VFX: staggered distant artillery/armor barrages at target, close-up tank muzzle flashes & burning wrecks, long-range battle smoke, and night terrain flash lights. "GroundCombatVfx".
+bool g_bWeatherSmoothFix = false; // Weather/Cloud fixes: defer cloud-shadow mask destroy to stop flicker, smooth front severity & overcastFade (no 1-ms snaps), show overcast ceiling from underneath, and smoothly thicken in-cloud fog + puffs across stratusDepth. "WeatherSmoothFix".
+int g_nCampaignPkgPreRampMins = 0; // campaign UI: when > 0, new packages default takeoff to RampStartMinutes + this many minutes from now (e.g. 5 = 5 min before ramp to edit munitions); 0 = stock (2 min / 1 min). "CampaignPkgPreRampMins".
+bool g_bCampaignUiFixes = false; // campaign UI overhaul: fixes stale right-click popup coords, overlay wipe on threat toggle, enemy-only threat rings, Priorities reset scope, Package dialog bugs, rich ATO target+TOT+preview+join, clickable news feed, campaign hotkeys, and active battle/offensive arrow overlay. "CampaignUiFixes".
+bool g_bNavalFixes = false; // campaign naval fixes: allied port usage, NORD_STATION docking/resupply/fuel, ChooseTarget SetCombat fix, carrier XY sync & sunk-carrier ZapAirbase/AirbaseOperational, Aegis Cruiser/Destroyer GCI, port damage & naval blockade on sea supply. "NavalFixes".
+int g_nNavalTactics = 0; // campaign naval tactics: 0 = stock/off (NTM Task is no-op), 1 = active NTM orders (SAG intercept NORD_ATTACK, shore bombardment NORD_BOMBARD, carrier standoff withdrawal). "NavalTactics".
+bool g_bNavalConvoys = false; // campaign maritime logistics: tankers & supply ships run rear-to-front coastal delivery corridors (e.g. Najin->Wonsan, Sinuiju->Haeju), delivering real fuel to coastal airbases/pool and real supply to coastal frontline battalions. "NavalConvoys".
+int g_nNavalConvoyRespawnH = 0; // campaign maritime logistics: hours between spawning replacement tanker/supply convoys on under-served rear-to-front coastal corridors (0 = no spawning, e.g. 18 = spawn/respawn every 18h while rear port >25% status). "NavalConvoyRespawnH".
+int g_nNavalConvoyLoad = 60; // campaign maritime logistics: fuel or supply units delivered by one full-strength convoy arriving at a forward port (scaled by surviving hulls and port status). "NavalConvoyLoad".
 float gSepDepotFracPub[8] = {1,1,1,1,1,1,1,1};
 float gSepArmyBaseFracPub[8] = {1,1,1,1,1,1,1,1};
 int g_nProdCutPct = 100; // campaign experiment: see ProdCutTeam. "ProdCutPct".
@@ -2062,6 +2071,11 @@ static ConfigOption<bool> BoolOpts[] = {
     {"SupplyLogicFixes", &g_bSupplyLogicFixes}, // campaign: fix replacement-pool deletion bug, FindNearestSupplySource team check, ground no-fuel top-up
     {"RailFixes", &g_bRailFixes}, // campaign: rail supply trains don't drain aircraft FuelAvail, supply allies, fix s==1 truncation
     {"SeparatedEconomy", &g_bSeparatedEconomy}, // campaign: Factories/Ports produce only; Depots gate ground supply; Army Bases gate ground replacements
+    {"GroundCombatVfx", &g_bGroundCombatVfx}, // 3D VFX: staggered distant artillery/armor barrages, tank muzzle flashes, burning wrecks, and night terrain battle lights
+    {"WeatherSmoothFix", &g_bWeatherSmoothFix}, // Weather/Cloud fixes: no cloud-shadow flicker, smooth front transitions, overcast visible from below, thick volumetric fog transition
+    {"NavalFixes", &g_bNavalFixes}, // campaign: allied port use, NORD_STATION dock/resupply, ChooseTarget SetCombat fix, carrier XY sync & hull-kill enforcement, Aegis GCI, port damage & naval blockade on sea supply
+    {"NavalConvoys", &g_bNavalConvoys}, // campaign: rear-to-front coastal fuel/supply convoy shipping lanes with real airbase fuel & frontline battalion supply delivery
+    {"CampaignUiFixes", &g_bCampaignUiFixes}, // campaign UI: popup coord fix, enemy-only threat rings + overlay preserve, rich ATO target/TOT/preview/join, clickable news, hotkeys, battle/push overlay
     {"AttackersAttack", &g_bAttackersAttack}, // campaign: on the offensive, armour/mech battalions are not kept on secure/defend
     {"GarrisonBlocks", &g_bGarrisonBlocks}, // campaign: 1 = an objective cannot change owner while a battalion of its owner stands on it
     {"AmmoPools", &g_bAmmoPools}, // campaign: 1 = missiles and heavy shells come from per-battalion pools refilled by supply
@@ -2497,6 +2511,9 @@ static ConfigOption<int> IntOpts[] = {
     {"GtmCaptureUnits", &g_nGtmCaptureUnits}, // battalions the ground AI sends at one capture objective per cycle (stock 1)
     {"GtmKeepCaptureStall", &g_nGtmKeepCaptureStall}, // hours a kept attacker may stand still before it is re-tasked
     {"NavalAI", &g_nNavalAI}, // campaign: 1 = ships sortie, patrol and sail port to port, 0 = old behaviour
+    {"NavalTactics", &g_nNavalTactics}, // campaign: 1 = active NTM orders (intercept, shore bombardment, carrier standoff), 0 = off (stock)
+    {"NavalConvoyRespawnH", &g_nNavalConvoyRespawnH}, // campaign: hours between spawning coastal fuel/supply convoys at rear ports (0 = off)
+    {"NavalConvoyLoad", &g_nNavalConvoyLoad}, // campaign: fuel or supply units delivered per full-strength convoy arrival (default 80)
     {"NavalTankerFuel", &g_nNavalTankerFuel}, // fuel per docked sea tanker, scaled by missing refinery output (0 = off)
     {"AmmoLoad", &g_nAmmoLoad}, // campaign (AmmoPools): pool size, % of the rounds the vehicle data lists
     {"AmmoWeight", &g_nAmmoWeight}, // campaign (AmmoPools): supply need per empty pool, % of the unit's vehicles
@@ -2504,6 +2521,7 @@ static ConfigOption<int> IntOpts[] = {
     {"OffFuelCheat", &g_nOffFuelCheat}, // campaign: 1 = a ground offensive sets the fuel pools (stock), 0 = it does not
     {"OffSupCheat", &g_nOffSupCheat}, // campaign: 1 = a ground offensive tops up supply/replacements (stock), 0 = it does not
     {"WeaponMaxAlt", &g_nWeaponMaxAlt}, // campaign: 0 = stock, 1 = ground/naval weapons respect WCD MaxAlt vs flights, 2 = except ARO_GA (CAS/BAI/SAD/INT) diving into AAA/MANPADS
+    {"CampaignPkgPreRampMins", &g_nCampaignPkgPreRampMins}, // campaign UI: >0 sets new package takeoff to RampStartMinutes + N min from now (0 = stock)
     {"RwrFont", &g_nRwrFont}, // Artscout - 2026 (RWR): -1 = one size below the MFD font, else 0..3
     {"CanopyAttenuation", &g_nCanopyAttenuation}, // Artscout - 2026: extra dB of canopy muffling, 0 = off
     {"PadlockBoxSize", &g_nPadlockBoxSize},

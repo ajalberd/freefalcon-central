@@ -309,6 +309,7 @@ public:
         return (CampOverlay_);
     }
     void SetMapCenter(long x, long y);
+    void CenterOnGrid(short gx, short gy);
     void MoveCenter(long x, long y);
     long GetMapCenterX()
     {

@@ -1094,6 +1094,24 @@ static void GtmLog(int hour)
                    "(cumulative)\n", hour, t, gNavalDiag[t][0], gNavalDiag[t][1], gNavalDiag[t][2],
                    gNavalDiag[t][3], gNavalDiag[t][6], gNavalDiag[t][4], gNavalDiag[t][5]);
 
+        {
+            extern int gNavalFixDiag[8][8];
+            extern int gNavalConvoyDiag[8][4];
+            for (int t : {1, 2, 6})
+            {
+                int *nf = gNavalFixDiag[t];
+                if (nf[0] or nf[1] or nf[2] or nf[3] or nf[4] or nf[5] or nf[6] or nf[7])
+                    printf("NAVALFIX h=%d team %d: cv_zapped %d, cv_sqd_sync %d, ntm_atk %d, ntm_bomb %d, "
+                           "cv_evade %d, obj_bomb_tgt %d, sea_sup_interdict %d, dock_resup %d (cumulative)\n",
+                           hour, t, nf[0], nf[1], nf[2], nf[3], nf[4], nf[5], nf[6], nf[7]);
+                int *nc = gNavalConvoyDiag[t];
+                if (nc[0] or nc[1] or nc[2] or nc[3])
+                    printf("NAVALCONVOY h=%d team %d: spawned %d, fuel_deliveries %d, supply_deliveries %d, "
+                           "total_delivered %d (cumulative)\n",
+                           hour, t, nc[0], nc[1], nc[2], nc[3]);
+            }
+        }
+
         // supply research (sx* knobs, supply.cpp): source searches, none in reach, refused (owner / too recently taken), mean links to the source
         {
             extern int gSxDiag[NUM_TEAMS][4];
@@ -4685,6 +4703,51 @@ static void ApplyKnobs(int argc, char **argv)
             extern bool g_bSeparatedEconomy;
             g_bSeparatedEconomy = atoi(val) != 0;
             printf("KNOB sepecon %d: SeparatedEconomy (Factories/Ports produce only; Depots gate ground supply; Army Bases gate ground replacements)\n", (int)g_bSeparatedEconomy);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "navalfix"))
+        {
+            extern bool g_bNavalFixes;
+            g_bNavalFixes = atoi(val) != 0;
+            printf("KNOB navalfix %d: NavalFixes (allied ports, NORD_STATION dock/resupply, ChooseTarget SetCombat fix, carrier XY sync & hull-kill, Aegis GCI, port damage & sea-supply blockade)\n", (int)g_bNavalFixes);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "navaltactics"))
+        {
+            extern int g_nNavalTactics;
+            g_nNavalTactics = atoi(val);
+            printf("KNOB navaltactics %d: NavalTactics (NTM Task: SAG intercept NORD_ATTACK, shore bombardment NORD_BOMBARD, carrier standoff withdrawal)\n", g_nNavalTactics);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "navalconvoys"))
+        {
+            extern bool g_bNavalConvoys;
+            g_bNavalConvoys = atoi(val) != 0;
+            printf("KNOB navalconvoys %d: NavalConvoys (rear-to-front coastal fuel & supply shipping lanes with real delivery)\n", (int)g_bNavalConvoys);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "navalconvoyrespawn"))
+        {
+            extern int g_nNavalConvoyRespawnH;
+            g_nNavalConvoyRespawnH = atoi(val);
+            printf("KNOB navalconvoyrespawn %d: NavalConvoyRespawnH (hours between spawning coastal fuel/supply convoys)\n", g_nNavalConvoyRespawnH);
+            *eq = '=';
+            continue;
+        }
+
+        if (!strcmp(key, "navalconvoyload"))
+        {
+            extern int g_nNavalConvoyLoad;
+            g_nNavalConvoyLoad = atoi(val);
+            printf("KNOB navalconvoyload %d: NavalConvoyLoad (fuel/supply units delivered per full convoy)\n", g_nNavalConvoyLoad);
             *eq = '=';
             continue;
         }

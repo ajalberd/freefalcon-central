@@ -308,7 +308,13 @@ void HookupCommonControls(long ID)
         btn = (C_Button *)win->FindControl(CLOSE_WINDOW);
 
         if (btn)
-            btn->SetCallback(CloseWindowCB);
+        {
+            extern bool g_bCampaignUiFixes;
+            if (g_bCampaignUiFixes and ID == SCRAMBLE_WIN)
+                btn->SetCallback(Cancel_Scramble_CB);
+            else
+                btn->SetCallback(CloseWindowCB);
+        }
 
         // KIA Abandon Campaign
         btn = (C_Button *)win->FindControl(ABANDON);

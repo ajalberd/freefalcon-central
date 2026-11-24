@@ -208,6 +208,20 @@ int SfxClass::TryParticleEffect(void)
         return 0;
     }
 
+    // Artscout - 2026: GroundCombatVfx keeps distant battle drivers as SfxClass staggered
+    // spawners and keeps SFX_TRACER_FIRE as a DrawableTracer streak.
+    {
+        extern bool g_bGroundCombatVfx;
+        if (g_bGroundCombatVfx and
+            (type == SFX_DIST_GROUNDBURSTS or type == SFX_DIST_ARMOR or
+             type == SFX_DIST_INFANTRY or type == SFX_DIST_AIRBURSTS or
+             type == SFX_DIST_SAMLAUNCHES or type == SFX_DIST_AALAUNCHES or
+             type == SFX_TRACER_FIRE))
+        {
+            return 0;
+        }
+    }
+
     if (DrawableParticleSys::IsValidPSId(type + 1))
     {
         // Cobra - Kludge to fix no PS effects above overcast layer
@@ -5216,6 +5230,21 @@ void SfxClass::RunSecondarySfx(void)
             break;
         }
 
+        {
+            extern bool g_bGroundCombatVfx;
+            if (g_bGroundCombatVfx)
+            {
+                if (approxDist < 1500.0f or approxDist > 240000.0f)
+                    break;
+                Tpoint zvec = { 0.0f, 0.0f, 0.0f };
+                mpos.x = pos.x + 1500.0f * PRANDFloat();
+                mpos.y = pos.y + 1500.0f * PRANDFloat();
+                mpos.z = pos.z - 1200.0f * PRANDFloatPos();
+                DrawableParticleSys::PS_AddParticleEx(SFX_AAA_EXPLOSION + 1, &mpos, &zvec);
+                break;
+            }
+        }
+
         // check distance to view, if too close don't run....
         // about 6 miles?
         if (approxDist < 10000.0f)
@@ -5349,6 +5378,47 @@ void SfxClass::RunSecondarySfx(void)
         if (gTotSfx > gSfxLODDistCutoff)
         {
             break;
+        }
+
+        {
+            extern bool g_bGroundCombatVfx;
+            if (g_bGroundCombatVfx)
+            {
+                // Visible from close to the FLOT (~0.25 NM) all the way out to ~40 NM
+                if (approxDist < 1500.0f or approxDist > 240000.0f)
+                    break;
+                extern void TerrainClipmap_AddBattleLight(float, float, float, float, float, float, float, float, float);
+                Tpoint zvec = { 0.0f, 0.0f, 0.0f };
+                mpos.x = pos.x + 1400.0f * PRANDFloat();
+                mpos.y = pos.y + 1400.0f * PRANDFloat();
+                mpos.z = OTWDriver.GetGroundLevel(mpos.x, mpos.y) - 10.0f;
+
+                int roll = PRANDInt5();
+                if (roll <= 2)
+                {
+                    DrawableParticleSys::PS_AddParticleEx(SFX_ARTILLERY_EXPLOSION + 1, &mpos, &zvec);
+                    TerrainClipmap_AddBattleLight(mpos.x, mpos.y, mpos.z - 25.0f, 2400.0f, 1.0f, 0.58f, 0.20f, 2.6f, 0.85f);
+                }
+                else if (roll == 3)
+                {
+                    DrawableParticleSys::PS_AddParticleEx(SFX_VEHICLE_EXPLOSION + 1, &mpos, &zvec);
+                    TerrainClipmap_AddBattleLight(mpos.x, mpos.y, mpos.z - 30.0f, 2800.0f, 1.0f, 0.48f, 0.14f, 3.0f, 1.25f);
+                }
+                else
+                {
+                    DrawableParticleSys::PS_AddParticleEx(SFX_GROUND_EXPLOSION_NO_CRATER + 1, &mpos, &zvec);
+                    TerrainClipmap_AddBattleLight(mpos.x, mpos.y, mpos.z - 25.0f, 2200.0f, 1.0f, 0.62f, 0.22f, 2.4f, 0.75f);
+                }
+                // Additive flash visible for miles at night
+                DrawableParticleSys::PS_AddParticleEx(SFX_GROUND_FLASH + 1, &mpos, &zvec);
+                // Lingering battle smoke & fire column on ~40% of impacts
+                if (roll == 0 or roll == 3)
+                {
+                    DrawableParticleSys::PS_AddParticleEx(SFX_BURNING_PART + 1, &mpos, &zvec);
+                    TerrainClipmap_AddBattleLight(mpos.x, mpos.y, mpos.z - 15.0f, 1500.0f, 1.0f, 0.42f, 0.10f, 1.2f, 8.0f);
+                }
+                break;
+            }
         }
 
         // check distance to view, if too close don't run....
@@ -5522,6 +5592,41 @@ void SfxClass::RunSecondarySfx(void)
             break;
         }
 
+        {
+            extern bool g_bGroundCombatVfx;
+            if (g_bGroundCombatVfx)
+            {
+                if (approxDist < 1500.0f or approxDist > 240000.0f)
+                    break;
+                extern void TerrainClipmap_AddBattleLight(float, float, float, float, float, float, float, float, float);
+                Tpoint zvec = { 0.0f, 0.0f, 0.0f };
+                mpos.x = pos.x + 900.0f * PRANDFloat();
+                mpos.y = pos.y + 900.0f * PRANDFloat();
+                mpos.z = OTWDriver.GetGroundLevel(mpos.x, mpos.y) - 12.0f;
+
+                // Battery / tank muzzle flash & smoke + night ground flash
+                DrawableParticleSys::PS_AddParticleEx(SFX_GROUND_FLASH + 1, &mpos, &zvec);
+                DrawableParticleSys::PS_AddParticleEx(SFX_GUN_SMOKE + 1, &mpos, &zvec);
+                TerrainClipmap_AddBattleLight(mpos.x, mpos.y, mpos.z - 15.0f, 1400.0f, 1.0f, 0.68f, 0.28f, 2.0f, 0.35f);
+
+                int roll = PRANDInt5();
+                if (roll <= 2 and travelDist > 500.0f and travelDist < 36000.0f)
+                {
+                    distScale = max(0.25f, min(1.8f, approxDist / 80000.0f));
+                    mvec.x = vec.x / travelDist * TRACER_VELOCITY;
+                    mvec.y = vec.y / travelDist * TRACER_VELOCITY;
+                    mvec.z = vec.z / travelDist * TRACER_VELOCITY - 120.0f; // slight upward arc
+                    OTWDriver.AddSfxRequest(new SfxClass(
+                        SFX_TRACER_FIRE,
+                        SFX_EXPLODE_WHEN_DONE bitor SFX_MOVES bitor SFX_NO_GROUND_CHECK,
+                        &mpos, &mvec,
+                        min(travelDist / TRACER_VELOCITY, 4.0f),
+                        160.0f * distScale));
+                }
+                break;
+            }
+        }
+
         // check distance to view, if too close don't run....
         // about 6 miles?
         if (approxDist < 10000.0f)
@@ -5616,6 +5721,43 @@ void SfxClass::RunSecondarySfx(void)
             break;
         }
 
+        {
+            extern bool g_bGroundCombatVfx;
+            if (g_bGroundCombatVfx)
+            {
+                if (approxDist < 1500.0f or approxDist > 210000.0f)
+                    break;
+                extern void TerrainClipmap_AddBattleLight(float, float, float, float, float, float, float, float, float);
+                Tpoint zvec = { 0.0f, 0.0f, 0.0f };
+                mpos.x = pos.x + 700.0f * PRANDFloat();
+                mpos.y = pos.y + 700.0f * PRANDFloat();
+                mpos.z = OTWDriver.GetGroundLevel(mpos.x, mpos.y) - 10.0f;
+
+                DrawableParticleSys::PS_AddParticleEx(SFX_GROUND_FLASH + 1, &mpos, &zvec);
+                TerrainClipmap_AddBattleLight(mpos.x, mpos.y, mpos.z - 12.0f, 950.0f, 1.0f, 0.72f, 0.30f, 1.5f, 0.25f);
+
+                int roll = PRANDInt5();
+                if (roll <= 2 and travelDist > 300.0f and travelDist < 24000.0f)
+                {
+                    distScale = max(0.20f, min(1.5f, approxDist / 80000.0f));
+                    mvec.x = vec.x / travelDist * TRACER_VELOCITY;
+                    mvec.y = vec.y / travelDist * TRACER_VELOCITY;
+                    mvec.z = vec.z / travelDist * TRACER_VELOCITY - 60.0f;
+                    OTWDriver.AddSfxRequest(new SfxClass(
+                        SFX_TRACER_FIRE,
+                        SFX_EXPLODE_WHEN_DONE bitor SFX_MOVES bitor SFX_NO_GROUND_CHECK,
+                        &mpos, &mvec,
+                        min(travelDist / TRACER_VELOCITY, 3.0f),
+                        120.0f * distScale));
+                }
+                else if (roll == 3)
+                {
+                    DrawableParticleSys::PS_AddParticleEx(SFX_BURNING_PART + 1, &mpos, &zvec);
+                }
+                break;
+            }
+        }
+
         // check distance to view, if too close don't run....
         // about 6 miles?
         if (approxDist < 10000.0f)
@@ -5708,6 +5850,24 @@ void SfxClass::RunSecondarySfx(void)
         if (gTotSfx > gSfxLODDistCutoff)
         {
             break;
+        }
+
+        {
+            extern bool g_bGroundCombatVfx;
+            if (g_bGroundCombatVfx)
+            {
+                if (approxDist < 1500.0f or approxDist > 240000.0f)
+                    break;
+                extern void TerrainClipmap_AddBattleLight(float, float, float, float, float, float, float, float, float);
+                Tpoint zvec = { 0.0f, 0.0f, 0.0f };
+                mpos.x = pos.x + 800.0f * PRANDFloat();
+                mpos.y = pos.y + 800.0f * PRANDFloat();
+                mpos.z = OTWDriver.GetGroundLevel(mpos.x, mpos.y) - 25.0f;
+                DrawableParticleSys::PS_AddParticleEx(SFX_SAM_LAUNCH + 1, &mpos, &zvec);
+                DrawableParticleSys::PS_AddParticleEx(SFX_GROUND_FLASH + 1, &mpos, &zvec);
+                TerrainClipmap_AddBattleLight(mpos.x, mpos.y, mpos.z - 20.0f, 2200.0f, 1.0f, 0.72f, 0.30f, 2.8f, 1.0f);
+                break;
+            }
         }
 
         // check distance to view, if too close don't run....

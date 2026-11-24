@@ -154,6 +154,16 @@ BOOL C_PopupMgr::OpenMenu(long ID, long x, long y, C_Base *control)
             CurrentType_ = C_TYPE_CONTROL;
             Control_ = control;
 
+            // CampaignUiFixes: update LastX_/LastY_ BEFORE OpenCallback_ so right-click callbacks
+            // (Build package on bare map, Naval "Send ship here"/"Dock at port") read the CURRENT
+            // click position instead of the previous right-click's stale coordinates.
+            extern bool g_bCampaignUiFixes;
+            if (g_bCampaignUiFixes)
+            {
+                LastX_ = static_cast<short>(x);
+                LastY_ = static_cast<short>(y);
+            }
+
             if (Current_->Menu->OpenCallback_)
                 (*Current_->Menu->OpenCallback_)(Current_->Menu, control);
 

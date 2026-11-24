@@ -97,6 +97,18 @@ bool s_created = false;
 int s_chunkCount = 0;
 TerrainClipConstants s_cb;
 
+// Artscout - 2026: short-lived ground-combat flash/fire point lights for terrain illumination.
+struct BattleLightEntry
+{
+    float wx, wy, wz, radius;
+    float r, g, b, intensity;
+    unsigned long long startMs;
+    unsigned long long durMs;
+};
+constexpr int kMaxBattleLightsPool = 64;
+BattleLightEntry s_battleLights[kMaxBattleLightsPool];
+int s_battleLightCount = 0;
+
 // Scratch upload buffers, kept across frames (the rects are small).
 std::vector<ClipPost> s_post;
 std::vector<unsigned int> s_info;
@@ -358,6 +370,55 @@ void RecomputeBounds(const Level& lv, int level)
 }
 } // namespace
 
+void TerrainClipmap_AddBattleLight(float wx, float wy, float wz,
+                                   float radiusFt, float r, float g, float b,
+                                   float intensity, float durationSec)
+{
+    if (durationSec <= 0.0f || radiusFt <= 0.0f || intensity <= 0.0f)
+        return;
+    const unsigned long long now = GetTickCount64();
+    const unsigned long long dur = (unsigned long long)(durationSec * 1000.0f);
+    if (dur == 0)
+        return;
+
+    // Reuse an expired slot first, else append, else overwrite the oldest slot.
+    int slot = -1;
+    unsigned long long oldestEnd = ~0ULL;
+    int oldestIdx = 0;
+    for (int i = 0; i < s_battleLightCount; ++i)
+    {
+        const unsigned long long endMs = s_battleLights[i].startMs + s_battleLights[i].durMs;
+        if (now >= endMs)
+        {
+            slot = i;
+            break;
+        }
+        if (endMs < oldestEnd)
+        {
+            oldestEnd = endMs;
+            oldestIdx = i;
+        }
+    }
+    if (slot < 0)
+    {
+        if (s_battleLightCount < kMaxBattleLightsPool)
+            slot = s_battleLightCount++;
+        else
+            slot = oldestIdx;
+    }
+    BattleLightEntry& e = s_battleLights[slot];
+    e.wx = wx;
+    e.wy = wy;
+    e.wz = wz;
+    e.radius = radiusFt;
+    e.r = r;
+    e.g = g;
+    e.b = b;
+    e.intensity = intensity;
+    e.startMs = now;
+    e.durMs = dur;
+}
+
 void TerrainClipmap_Invalidate()
 {
     for (int i = 0; i < TCLIP_MAX_LODS; ++i)
@@ -366,6 +427,7 @@ void TerrainClipmap_Invalidate()
         s_level[i].hasBand = false;
     }
     s_chunkCount = 0;
+    s_battleLightCount = 0;
     // Force a fresh CreateTerrainClipmap: leaving 3D releases the backend's
     // images, and re-using them would draw through dead descriptors.
     s_created = false;
@@ -1050,6 +1112,69 @@ bool TerrainClipmap_Update(RViewPoint* vp, const float camPos[3],
     {
         extern float g_horizonGlow[4]; // set by RenderOTW::DrawSkyDome (otwsky.cpp), a frame old at worst
         memcpy(s_cb.horizonGlow, g_horizonGlow, sizeof(s_cb.horizonGlow));
+    }
+    {
+        // Pack up to 16 nearest active ground-combat flash/fire point lights into cbTerrain.
+        s_cb.battleLightCount[0] = s_cb.battleLightCount[1] =
+            s_cb.battleLightCount[2] = s_cb.battleLightCount[3] = 0;
+        if (s_battleLightCount > 0)
+        {
+            const unsigned long long now = GetTickCount64();
+            struct Cand { int idx; float dist2; float fade; };
+            Cand cands[kMaxBattleLightsPool];
+            int nCand = 0;
+            const float ex = s_cb.camPos[0];
+            const float ey = s_cb.camPos[1];
+            const float ez = s_cb.camPos[2];
+            constexpr float kMaxRange2 = 270000.0f * 270000.0f; // ~45 NM
+            for (int i = 0; i < s_battleLightCount;)
+            {
+                const BattleLightEntry& e = s_battleLights[i];
+                if (now >= e.startMs + e.durMs)
+                {
+                    s_battleLights[i] = s_battleLights[--s_battleLightCount];
+                    continue;
+                }
+                const float dx = e.wx - ex;
+                const float dy = e.wy - ey;
+                const float dz = e.wz - ez;
+                const float d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 < kMaxRange2)
+                {
+                    const float age = (float)(now - e.startMs) / (float)e.durMs;
+                    const float rem = (age < 1.0f) ? (1.0f - age) : 0.0f;
+                    // Quick punchy attack, smooth exponential-like decay
+                    const float fade = rem * sqrtf(rem);
+                    cands[nCand++] = { i, d2, fade };
+                }
+                ++i;
+            }
+            // Partial selection sort for up to 16 nearest lights
+            const int take = (nCand < 16) ? nCand : 16;
+            for (int k = 0; k < take; ++k)
+            {
+                int best = k;
+                for (int j = k + 1; j < nCand; ++j)
+                    if (cands[j].dist2 < cands[best].dist2)
+                        best = j;
+                if (best != k)
+                {
+                    const Cand tmp = cands[k];
+                    cands[k] = cands[best];
+                    cands[best] = tmp;
+                }
+                const BattleLightEntry& e = s_battleLights[cands[k].idx];
+                s_cb.battleLightsPos[k][0] = e.wx - ex;
+                s_cb.battleLightsPos[k][1] = e.wy - ey;
+                s_cb.battleLightsPos[k][2] = e.wz - ez;
+                s_cb.battleLightsPos[k][3] = e.radius;
+                s_cb.battleLightsCol[k][0] = e.r;
+                s_cb.battleLightsCol[k][1] = e.g;
+                s_cb.battleLightsCol[k][2] = e.b;
+                s_cb.battleLightsCol[k][3] = e.intensity * cands[k].fade;
+            }
+            s_cb.battleLightCount[0] = (unsigned int)take;
+        }
     }
     s_cb.flags[1] = (unsigned int)s_levels;
     s_cb.flags[2] = (unsigned int)s_baseLod;

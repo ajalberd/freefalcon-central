@@ -563,6 +563,17 @@ int GroundClass::Exec(void)
                  */
                 DrawableParticleSys::PS_AddParticleEx(
                     (SFX_VEHICLE_EXPLOSION + 1), &pos, &PSvec);
+                {
+                    extern bool g_bGroundCombatVfx;
+                    if (g_bGroundCombatVfx)
+                    {
+                        extern void TerrainClipmap_AddBattleLight(float, float, float, float, float, float, float, float, float);
+                        DrawableParticleSys::PS_AddParticleEx((SFX_GROUND_FLASH + 1), &pos, &PSvec);
+                        DrawableParticleSys::PS_AddParticleEx((SFX_BURNING_PART + 1), &pos, &PSvec);
+                        TerrainClipmap_AddBattleLight(pos.x, pos.y, pos.z - 15.0f, 1800.0f, 1.0f, 0.48f, 0.14f, 2.6f, 1.5f);
+                        TerrainClipmap_AddBattleLight(pos.x, pos.y, pos.z - 10.0f, 1100.0f, 1.0f, 0.38f, 0.08f, 1.3f, 18.0f);
+                    }
+                }
             }
             else if (GetDomain() == DOMAIN_SEA)
             {

@@ -1881,6 +1881,19 @@ Squadron AirTaskingManagerClass::FindBestAir(MissionRequest mis, GridIndex bx,
                 }
             }
 
+            // NavalFixes: never schedule new flights from a sunk carrier hull
+            {
+                extern bool g_bNavalFixes;
+                if (g_bNavalFixes)
+                {
+                    CampEntity abEnt = sq->GetUnitAirbase();
+                    if (abEnt and abEnt->IsTaskForce() and
+                        (((Unit)abEnt)->IsDead() or
+                         ((Unit)abEnt)->GetNumVehicles(0) <= 0))
+                    { ATMD(9); continue; }
+                }
+            }
+
             // Check against airbase schedule for this block and previous block
             airbase = FindATMAirbase(sq->GetUnitAirbaseID());
 
@@ -2481,6 +2494,13 @@ void AirTaskingManagerClass::ZapAirbase(VU_ID abid)
         // This is probably an aircraft carrier which was sunk.
         // Techinically, we should kill all squadrons based here and cancle all flights..
         // But for now, we do nothing.
+        extern bool g_bNavalFixes;
+        extern int gNavalFixDiag[8][8];
+        if (g_bNavalFixes and airbase->schedule[0] not_eq ATM_CYCLE_FULL)
+        {
+            gNavalFixDiag[owner % 8][0]++;
+            ZapSchedule(0, airbase, ATM_MAX_CYCLES - 1);
+        }
     }
     else if ((((Objective)the_airbase)->static_data.class_data) and
              ((Objective)the_airbase)->static_data.class_data->DataRate == 1)

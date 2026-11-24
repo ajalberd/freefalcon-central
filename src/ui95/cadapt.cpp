@@ -238,9 +238,9 @@ bool CanStretch(C_Base *c)
 // The map screens: a map pane between the bars that should fill, with panels pinned to its edges.
 // UiAdaptEdges (cfg) names extra .scf files on top of these.
 const char *const kEdgesFiles[] = {
-    "cp_main", "cp_mspua", "cp_sua", "cp_tool", "cp_miss",   // campaign map
+    "cp_main", "cp_mspua", "cp_fmap", "cp_sua", "cp_tool", "cp_miss",   // campaign map
     "rec_eye", "rec_list",                                   // recon
-    "tacpmain", "tacptool", "tac_smap", "tac_air", "tac_psua", "tac_team", // TE play map
+    "tacpmain", "tacptool", "tac_smap", "tac_fmap", "tac_air", "tac_psua", "tac_team", // TE play map
     "tacemain", "tacetool", "tac_eair",                      // TE editor (tac_eair: its map pane)
     "tac_vc", "tac_vchd",                                    // TE editor: victory conditions, over it
     NULL,

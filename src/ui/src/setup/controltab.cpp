@@ -1443,14 +1443,24 @@ void AdvancedControlCB(long, short hittype, C_Base *)
     // never drift sideways. Its VERTICAL position is mirrored from client 2 once a frame in
     // RefreshJoystickCB -- the wheel and the slider drag are handled inside ui95 and do not
     // call back here, so hooking the scroll call sites would miss them.
-    win->SetClientArea(TBL_LEFT + TBL_FROZEN_W, 155, 682 - TBL_FROZEN_W, 528,
+    // Artscout - 2026: on widescreen UI surfaces (g_nUiWidth != 1024), UI95_AdaptWindow
+    // centers the 1024x768 stage inside `win` by (win->GetW()-1024)/2, (win->GetH()-768)/2.
+    // Offset these programmatic client rects by the same stage origin so the table aligns
+    // with the grey panel and "SETTINGS FOR:" / "SEARCH BY ACTION:" header.
+    const long stageDx = (win->GetW() > 1024) ? (win->GetW() - 1024) / 2 : 0;
+    const long stageDy = (win->GetH() > 768) ? (win->GetH() - 768) / 2 : 0;
+
+    win->SetClientArea((short)(stageDx + TBL_LEFT + TBL_FROZEN_W),
+                       (short)(stageDy + 155), 682 - TBL_FROZEN_W, 528,
                        2); // scrolling device columns
-    win->SetClientArea(TBL_LEFT, 155, TBL_FROZEN_W, 528,
+    win->SetClientArea((short)(stageDx + TBL_LEFT), (short)(stageDy + 155),
+                       TBL_FROZEN_W, 528,
                        TBL_FROZEN_CLIENT); // frozen FUNCTION + KEYBOARD
 
     // #53 client 3 = MFD joystick-cal window (same 140x140 @273,273 as the old CONTROLLERS page in
     // setup.scf). The JOY_INDICATOR crosshair lives on client 3 and is positioned in RefreshJoystickCB.
-    win->SetClientArea(273, 273, 140, 140, 3);
+    win->SetClientArea((short)(stageDx + 273), (short)(stageDy + 273), 140, 140,
+                       3);
 
     // #53 initialize the axis value-bar scale here (from THROTTLE_VAL in THIS window). The old
     // init in HookupSetupControls (ui_setup.cpp) runs while building SETUP_WIN and bails with
@@ -4903,7 +4913,7 @@ int UpdateKeyMap(C_Window *win, C_Button *Keycodes, int height, KeyMap &Map,
         if (button)
         {
             button->Setup(KEYCODES + count, Keycodes->GetType(),
-                          Keycodes->GetX(), Keycodes->GetY() + height * count);
+                          KEYCOL_X, Keycodes->GetY() + height * count);
 
             // Artscout - 2026: frozen strip, not the scrolling one (see AdvancedControlCB).
             button->SetClient(TBL_FROZEN_CLIENT);
@@ -5041,7 +5051,7 @@ int UpdateMappingDescrip(C_Window *win, C_Text *Mapping, int height,
             text->SetCluster(Mapping->GetCluster());
             text->SetFont(Mapping->GetFont());
             text->SetFlags(Mapping->GetFlags());
-            text->SetXY(Mapping->GetX(), Mapping->GetY() + height * count);
+            text->SetXY(MAPCOL_X, Mapping->GetY() + height * count);
             text->SetText(descrip);
 
             win->AddControl(text);

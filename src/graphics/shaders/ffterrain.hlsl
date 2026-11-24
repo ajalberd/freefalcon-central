@@ -98,6 +98,11 @@ cbuffer cbTerrain : register(b0)
     // Artscout - 2026: the sunrise/sunset horizon glow, so the distance fog carries it too (see PS_Terrain). xyz = unit
     // vector TOWARD the sun (world axes, z down), w = glow strength (0 = none). Appended: MUST match TerrainClipConstants.
     float4      gHorizonGlow;
+    // Artscout - 2026: dynamic ground-combat flash/fire point lights (artillery, muzzle blasts, burning wrecks).
+    // Appended: MUST match TerrainClipConstants in terrainclipmap.h.
+    uint4       gBattleLightCount;
+    float4      gBattleLightsPos[16];
+    float4      gBattleLightsCol[16];
 };
 
 //============================== Resources ====================================
@@ -598,6 +603,7 @@ float TerrainWorldShadow(float3 wpos, float3 N)
 float4 PS_Terrain(TerrVertex i) : SV_Target
 {
     float3 rgb;
+    float3 rawAlbedo;
 
     if ((gTerrFlags.x & TF_TEXTURED) != 0 && i.slot != ~0u)
     {
@@ -636,11 +642,13 @@ float4 PS_Terrain(TerrVertex i) : SV_Target
 #else
         rgb = float3(1.0f, 1.0f, 1.0f);
 #endif
+        rawAlbedo = rgb;
         rgb *= gTerrParams.y;   // day/night level
     }
     else
     {
         rgb = ElevationColour(i.wpos.z + gTerrCamPos.z);
+        rawAlbedo = rgb;
     }
 
     // Sun shading is skipped in the sensor image: a thermal view has no sun
@@ -666,6 +674,29 @@ float4 PS_Terrain(TerrVertex i) : SV_Target
         // (hills, cloud and object shadows on the lit side) the gain is meant to brighten. The scene is FP16 and GT7 rolls
         // anything above 1 off, so let it through (capped at 2 against a runaway).
         rgb *= min(litT * gSunAmbient.w, 2.0f);
+    }
+
+    // Artscout - 2026: dynamic ground-combat flash & fire point lights (visible day and especially night / NVG).
+    if (gBattleLightCount.x > 0u)
+    {
+        const float3 nrmB = normalize(i.normal);
+        float3 bAdd = float3(0.0f, 0.0f, 0.0f);
+        const uint nBL = min(gBattleLightCount.x, 16u);
+        [loop] for (uint bi = 0u; bi < nBL; ++bi)
+        {
+            const float3 d = gBattleLightsPos[bi].xyz - i.wpos;
+            const float rad = gBattleLightsPos[bi].w;
+            const float d2 = dot(d, d);
+            if (d2 < rad * rad)
+            {
+                const float dist = sqrt(d2);
+                const float att = 1.0f - dist / rad;
+                const float att2 = att * att;
+                const float ndlB = saturate(dot(nrmB, d / max(dist, 1.0f)) * 0.65f + 0.35f);
+                bAdd += gBattleLightsCol[bi].rgb * (gBattleLightsCol[bi].w * att2 * ndlB);
+            }
+        }
+        rgb += bAdd * max(rawAlbedo, float3(0.18f, 0.18f, 0.18f));
     }
 
     if ((gTerrFlags.x & TF_WIREOVERLAY) != 0)

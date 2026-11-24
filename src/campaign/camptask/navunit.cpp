@@ -6,6 +6,11 @@
 #include <stdlib.h>
 #include <math.h>
 #include <float.h>
+#include <vector>
+#include <map>
+#include <queue>
+#include <mutex>
+#include <algorithm>
 #include "cmpglobl.h"
 #include "listadt.h"
 #include "campcell.h"
@@ -16,6 +21,7 @@
 #include "vutypes.h"
 #include "campaign.h"
 #include "atm.h"
+#include "squadron.h"
 #include "f4vu.h"
 #include "camplist.h"
 #include "campwp.h"
@@ -493,10 +499,17 @@ int TaskForceClass::GetDeaggregationPoint(int slot, CampEntity *installation)
 // ============================================
 
 extern int g_nNavalAI;
+extern bool g_bNavalFixes;
+extern int g_nNavalTactics;
+extern bool g_bNavalConvoys;
+extern int g_nNavalConvoyRespawnH;
+extern int g_nNavalConvoyLoad;
 // campsim NAVAL: [0] voyages/patrols planned over water, [1] plans that found no route, [2] fallbacks to the
 // stock straight 20 km patrol (no terrain check on the way), [3] of those, started on a sea-mask land cell
 int gNavalDiag[8][8]; // [4] moves onto a sea-mask land cell, [5] of those with the 45-degree turn limit
 // bending the heading, [6] routes found only on the grid alone (sea mask relaxed)
+int gNavalFixDiag[8][8] = {{0}};
+int gNavalConvoyDiag[8][4] = {{0}};
 extern int g_nNavalTankerFuel;
 
 void SupplyPortDocked(Objective port, Unit ship); // supply.cpp
@@ -506,6 +519,18 @@ static int NavalIsSupportShip(TaskForce tf)
     int st = tf->GetSType();
     return st == STYPE_UNIT_SEA_TANKER or st == STYPE_UNIT_SEA_TRANSPORT or
            st == STYPE_UNIT_SEA_SUPPLY;
+}
+
+static int NavalFriendlyPort(Objective o, Team shipTeam)
+{
+    if (not o or o->GetType() not_eq TYPE_PORT)
+        return 0;
+    if (o->GetTeam() == shipTeam)
+        return 1;
+    if (g_bNavalFixes and
+        GetRoE(o->GetTeam(), shipTeam, ROE_AIR_USE_BASES) == ROE_ALLOWED)
+        return 1;
+    return 0;
 }
 
 // A friendly, working port between mind and maxd grid squares away: the nearest one, or a random one.
@@ -521,7 +546,7 @@ static Objective NavalFindPort(TaskForce tf, GridIndex x, GridIndex y,
 
     while (o)
     {
-        if (o->GetType() == TYPE_PORT and o->GetTeam() == tf->GetTeam() and
+        if (NavalFriendlyPort(o, tf->GetTeam()) and
             o->GetObjectiveStatus() > 0)
         {
             GridIndex ox, oy;
@@ -530,6 +555,27 @@ static Objective NavalFindPort(TaskForce tf, GridIndex x, GridIndex y,
 
             if (d >= mind and d <= maxd)
             {
+                // NavalFixes: skip inland ports (e.g. fan-made theaters) that have no water within 1 cell
+                if (g_bNavalFixes)
+                {
+                    int hasWater = 0;
+                    for (int dy2 = -1; dy2 <= 1 and not hasWater; dy2++)
+                    {
+                        for (int dx2 = -1; dx2 <= 1 and not hasWater; dx2++)
+                        {
+                            GridIndex wx = (GridIndex)(ox + dx2), wy = (GridIndex)(oy + dy2);
+                            if (wx >= 0 and wy >= 0 and wx < Map_Max_X and wy < Map_Max_Y and
+                                ShipWater(wx, wy))
+                                hasWater = 1;
+                        }
+                    }
+                    if (not hasWater)
+                    {
+                        o = GetNextObjective(&myit);
+                        continue;
+                    }
+                }
+
                 if (random)
                 {
                     seen++;
@@ -551,6 +597,214 @@ static Objective NavalFindPort(TaskForce tf, GridIndex x, GridIndex y,
     return best;
 }
 
+// Open-sea water-only A* router on a 2 km grid (no 96-cell PathClass limit, never cuts across
+// coastal peninsulas or enters 1-cell inland rivers like the Taedong River).
+// Fills `outWps` with direction-change waypoints and returns approximate path length in km (0 = no path).
+static int NavalSeaAStar(GridIndex sx, GridIndex sy, GridIndex tx, GridIndex ty,
+                         float maxPathKm,
+                         std::vector<std::pair<GridIndex, GridIndex>> &outWps)
+{
+    outWps.clear();
+    if (Map_Max_X <= 4 or Map_Max_Y <= 4)
+        return 0;
+
+    const int STEP = 2;
+    const int GW = (Map_Max_X + STEP - 1) / STEP;
+    const int GH = (Map_Max_Y + STEP - 1) / STEP;
+    const int N = GW * GH;
+
+    auto snapToWater = [&](GridIndex ix, GridIndex iy, int &ogx, int &ogy) -> bool {
+        int gx0 = ix / STEP, gy0 = iy / STEP;
+        for (int r = 0; r <= 4; r++)
+        {
+            for (int dy2 = -r; dy2 <= r; dy2++)
+            {
+                for (int dx2 = -r; dx2 <= r; dx2++)
+                {
+                    if (r > 0 and abs(dx2) not_eq r and abs(dy2) not_eq r)
+                        continue;
+                    int gx = gx0 + dx2, gy = gy0 + dy2;
+                    if (gx < 0 or gy < 0 or gx >= GW or gy >= GH)
+                        continue;
+                    GridIndex wx = (GridIndex)(gx * STEP), wy = (GridIndex)(gy * STEP);
+                    if (wx < Map_Max_X and wy < Map_Max_Y and ShipWater(wx, wy))
+                    {
+                        ogx = gx;
+                        ogy = gy;
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    };
+
+    int sgx = 0, sgy = 0, tgx = 0, tgy = 0;
+    if (not snapToWater(sx, sy, sgx, sgy) or not snapToWater(tx, ty, tgx, tgy))
+        return 0;
+
+    if (sgx == tgx and sgy == tgy)
+        return 0;
+
+    auto isOpenSea = [&](int gx, int gy) -> bool {
+        GridIndex wx = (GridIndex)(gx * STEP), wy = (GridIndex)(gy * STEP);
+        if (wx < 0 or wy < 0 or wx >= Map_Max_X or wy >= Map_Max_Y)
+            return false;
+        if (not ShipWater(wx, wy))
+            return false;
+        // Near start or goal harbor anchorage: allow narrow harbor entrance cells
+        if (abs(gx - sgx) <= 3 and abs(gy - sgy) <= 3)
+            return true;
+        if (abs(gx - tgx) <= 3 and abs(gy - tgy) <= 3)
+            return true;
+        // Open-sea clearance: reject 1-cell inland rivers (require at least 5 of 8 1-km neighbors to be water)
+        int wn = 0;
+        for (int d = 0; d < 8; d++)
+        {
+            GridIndex nx2 = (GridIndex)(wx + dx[d]), ny2 = (GridIndex)(wy + dy[d]);
+            if (nx2 >= 0 and ny2 >= 0 and nx2 < Map_Max_X and ny2 < Map_Max_Y and ShipWater(nx2, ny2))
+                wn++;
+        }
+        return wn >= 5;
+    };
+
+    static std::mutex s_mtx;
+    static std::vector<unsigned int> s_gen;
+    static std::vector<float> s_g;
+    static std::vector<int> s_parent;
+    static unsigned int s_curGen = 0;
+
+    std::lock_guard<std::mutex> lock(s_mtx);
+    if ((int)s_gen.size() < N)
+    {
+        s_gen.assign(N, 0);
+        s_g.assign(N, 1e9F);
+        s_parent.assign(N, -1);
+    }
+    s_curGen++;
+    if (s_curGen == 0)
+    {
+        std::fill(s_gen.begin(), s_gen.end(), 0);
+        s_curGen = 1;
+    }
+    const unsigned int gen = s_curGen;
+
+    struct Node {
+        float f;
+        int idx;
+        bool operator>(const Node &o) const { return f > o.f; }
+    };
+    std::priority_queue<Node, std::vector<Node>, std::greater<Node>> pq;
+
+    const int sIdx = sgy * GW + sgx;
+    const int tIdx = tgy * GW + tgx;
+    s_gen[sIdx] = gen;
+    s_g[sIdx] = 0.0F;
+    s_parent[sIdx] = -1;
+    float h0 = (float)hypot((double)(tgx - sgx), (double)(tgy - sgy)) * (float)STEP;
+    pq.push({h0, sIdx});
+
+    const int ndx[8] = {0, 1, 1, 1, 0, -1, -1, -1};
+    const int ndy[8] = {1, 1, 0, -1, -1, -1, 0, 1};
+    const float ncost[8] = {2.0F, 2.8284F, 2.0F, 2.8284F, 2.0F, 2.8284F, 2.0F, 2.8284F};
+
+    int pops = 0;
+    const int MAX_POPS = 22000;
+    bool found = false;
+
+    while (not pq.empty() and pops < MAX_POPS)
+    {
+        Node cur = pq.top();
+        pq.pop();
+        pops++;
+
+        if (cur.idx == tIdx)
+        {
+            found = true;
+            break;
+        }
+
+        const int cx = cur.idx % GW;
+        const int cy = cur.idx / GW;
+        const float cg = s_g[cur.idx];
+        if (cg > maxPathKm)
+            continue;
+
+        for (int d = 0; d < 8; d++)
+        {
+            int nx = cx + ndx[d], ny = cy + ndy[d];
+            if (nx < 0 or ny < 0 or nx >= GW or ny >= GH)
+                continue;
+            int nIdx = ny * GW + nx;
+            if (s_gen[nIdx] == gen and s_g[nIdx] <= cg + ncost[d])
+                continue;
+            if (not isOpenSea(nx, ny))
+                continue;
+
+            // Gentle coastal buffer: discourage scraping land by adding +0.8 km if 1-km-adjacent to land
+            float extra = 0.0F;
+            GridIndex wx = (GridIndex)(nx * STEP), wy = (GridIndex)(ny * STEP);
+            if (wx > 1 and wy > 1 and wx + 1 < Map_Max_X and wy + 1 < Map_Max_Y)
+            {
+                if (not ShipWater((GridIndex)(wx + 1), wy) or not ShipWater((GridIndex)(wx - 1), wy) or
+                    not ShipWater(wx, (GridIndex)(wy + 1)) or not ShipWater(wx, (GridIndex)(wy - 1)))
+                    extra = 0.8F;
+            }
+
+            float ng = cg + ncost[d] + extra;
+            if (ng > maxPathKm)
+                continue;
+
+            if (s_gen[nIdx] not_eq gen or ng < s_g[nIdx])
+            {
+                s_gen[nIdx] = gen;
+                s_g[nIdx] = ng;
+                s_parent[nIdx] = cur.idx;
+                float h = (float)hypot((double)(tgx - nx), (double)(tgy - ny)) * (float)STEP;
+                pq.push({ng + h, nIdx});
+            }
+        }
+    }
+
+    if (not found)
+        return 0;
+
+    // Reconstruct coarse cell path
+    std::vector<int> rev;
+    for (int p = tIdx; p >= 0; p = s_parent[p])
+    {
+        rev.push_back(p);
+        if (p == sIdx) break;
+    }
+    if (rev.size() < 2)
+        return 0;
+    std::reverse(rev.begin(), rev.end());
+
+    // Emit simplified waypoints at direction changes (or every 10 coarse steps = 20 km)
+    int lastDx = 0, lastDy = 0, run = 0;
+    for (size_t k = 1; k < rev.size(); k++)
+    {
+        int x0 = rev[k - 1] % GW, y0 = rev[k - 1] / GW;
+        int x1 = rev[k] % GW, y1 = rev[k] / GW;
+        int ddx = x1 - x0, ddy = y1 - y0;
+        if (k > 1 and (ddx not_eq lastDx or ddy not_eq lastDy or run >= 10))
+        {
+            outWps.push_back({(GridIndex)(x0 * STEP), (GridIndex)(y0 * STEP)});
+            run = 0;
+        }
+        lastDx = ddx;
+        lastDy = ddy;
+        run++;
+    }
+    // Final destination anchorage cell (use exact tx, ty if ShipWater, else snapped goal)
+    if (ShipWater(tx, ty))
+        outWps.push_back({tx, ty});
+    else
+        outWps.push_back({(GridIndex)(tgx * STEP), (GridIndex)(tgy * STEP)});
+
+    return (int)(s_g[tIdx] + 0.5F);
+}
+
 // Lay a water route from (x,y) to (tx,ty) as flagged waypoints, one per change of direction, so a
 // straight line between two waypoints is exactly the path the search found. Returns 1 if laid.
 // With append set the route is added after the existing waypoints (no rest, current waypoint kept).
@@ -562,6 +816,31 @@ static int NavalRoute(TaskForce tf, GridIndex x, GridIndex y, GridIndex tx,
     int i, h, last = -1, laid = append ? 1 : 0;
     CampaignTime now = Camp_GetCurrentTime();
     WayPoint w;
+
+    // NavalFixes / NavalConvoys: use open-sea 2-km A* for routes > 50 km (bypasses the 96-cell
+    // PathClass truncation limit and keeps ships out of 1-cell inland rivers)
+    const float directDist = Distance(x, y, tx, ty);
+    if ((g_bNavalFixes or g_bNavalConvoys) and directDist > 50.0F)
+    {
+        std::vector<std::pair<GridIndex, GridIndex>> wps;
+        float maxKm = directDist * 2.1F + 80.0F;
+        if (maxKm > 900.0F) maxKm = 900.0F;
+        if (NavalSeaAStar(x, y, tx, ty, maxKm, wps) > 0 and not wps.empty())
+        {
+            if (not append)
+                tf->DisposeWayPoints();
+            for (size_t k = 0; k < wps.size(); k++)
+            {
+                w = tf->AddUnitWP(wps[k].first, wps[k].second, 0, 60, now,
+                                  laid ? 0 : (int)rest, 0);
+                w->SetWPFlags(WPF_REPEAT);
+                laid++;
+            }
+            if (not append)
+                tf->SetCurrentWaypoint(1);
+            return 1;
+        }
+    }
 
     const int found = tf->GetUnitGridPath(&path, x, y, tx, ty);
 
@@ -613,18 +892,41 @@ static int NavalRoute(TaskForce tf, GridIndex x, GridIndex y, GridIndex tx,
     return 1;
 }
 
+static int NavalPortHasWater(GridIndex ox, GridIndex oy)
+{
+    for (int dy2 = -1; dy2 <= 1; dy2++)
+    {
+        for (int dx2 = -1; dx2 <= 1; dx2++)
+        {
+            GridIndex wx = (GridIndex)(ox + dx2), wy = (GridIndex)(oy + dy2);
+            if (wx >= 0 and wy >= 0 and wx < Map_Max_X and wy < Map_Max_Y and
+                ShipWater(wx, wy))
+                return 1;
+        }
+    }
+    return 0;
+}
+
+// Forward declarations for real maritime logistics (NavalConvoys)
+static int NavalPlanConvoy(TaskForce tf, GridIndex x, GridIndex y, Objective inport, CampaignTime rest);
+static void NavalConvoyDeliver(TaskForce tf, Objective port);
+
 // Pick the next leg for a ship that has no waypoints. Returns 1 if it got a route.
 static int NavalPlan(TaskForce tf, GridIndex x, GridIndex y, Objective inport)
 {
     CampaignTime rest = 0;
     Objective dest = NULL;
     GridIndex tx = 0, ty = 0;
-    int i, tries;
+    int tries;
 
     if (NavalIsSupportShip(tf))
     {
         if (inport)
             rest = (60 + rand() % 90) * CampaignMinutes; // unload and reload
+
+        // Real maritime logistics: purposeful Rear->Front loaded convoys & Front->Rear return legs
+        if (g_bNavalConvoys and NavalPlanConvoy(tf, x, y, inport, rest))
+            return 1;
 
         dest = NavalFindPort(tf, x, y, 12, 90, TRUE);
 
@@ -755,20 +1057,20 @@ static int NavalPlan(TaskForce tf, GridIndex x, GridIndex y, Objective inport)
 
 // A tanker that has docked: add one load to the team fuel pool, scaled by how much refinery
 // output is missing (nothing at all while every refinery is working).
-static void NavalDeliverFuel(TaskForce tf)
+static void NavalDeliverFuelToTeam(Team t)
 {
     Objective o;
     int n = 0, sum = 0, missing;
     VuListIterator myit(AllObjList);
 
-    if (tf->GetSType() not_eq STYPE_UNIT_SEA_TANKER or g_nNavalTankerFuel <= 0)
+    if (not TeamInfo[t])
         return;
 
     o = GetFirstObjective(&myit);
 
     while (o)
     {
-        if (o->GetType() == TYPE_REFINERY and o->GetTeam() == tf->GetTeam())
+        if (o->GetType() == TYPE_REFINERY and o->GetTeam() == t)
         {
             n++;
             sum += o->GetObjectiveStatus();
@@ -781,10 +1083,517 @@ static void NavalDeliverFuel(TaskForce tf)
 
     if (missing > 0)
     {
-        Team t = tf->GetTeam();
         TeamInfo[t]->SetFuelAvail(TeamInfo[t]->GetFuelAvail() +
                                   g_nNavalTankerFuel * missing / 100);
     }
+}
+
+static void NavalDeliverFuel(TaskForce tf, Objective port = NULL)
+{
+    if (tf->GetSType() not_eq STYPE_UNIT_SEA_TANKER or g_nNavalTankerFuel <= 0)
+        return;
+
+    NavalDeliverFuelToTeam(tf->GetTeam());
+
+    // NavalFixes: allied tanker unloading at an allied port also helps cover the port owner's missing refineries
+    if (g_bNavalFixes and port and port->GetTeam() not_eq tf->GetTeam())
+        NavalDeliverFuelToTeam(port->GetTeam());
+}
+
+// ============================================
+// Real Maritime Logistics (g_bNavalConvoys)
+//
+// Support ships run alternating coastal corridors between Rear Source Ports (high DistanceToFront,
+// e.g. Najin/Ch'ongjin on NK East Coast, Sinuiju on NK West Coast, Pusan/Mokpo for ROK) and
+// Forward Destination Ports (low DistanceToFront, e.g. Wonsan/Kosong/Hungnam/Namp'o/Haeju/Incheon):
+//   - Outbound loaded (orders == NORD_TRANSPORT): delivers fuel (tankers) directly to nearby coastal
+//     air squadrons + FuelAvail, or ground supply (cargo/supply ships) directly to nearby coastal
+//     battalions + SupplyAvail, scaled by surviving hulls and destination port status.
+//   - Return empty (orders == NORD_NONE): sails back up the same coast to reload at a rear port.
+// ============================================
+
+// Pick a same-coast Rear->Front or Front->Rear leg for a support ship. Returns 1 if routed.
+static int NavalPlanConvoy(TaskForce tf, GridIndex x, GridIndex y, Objective inport, CampaignTime rest)
+{
+    const Team t = tf->GetTeam();
+    const float myFront = DistanceToFront(x, y);
+
+    struct PortCand {
+        Objective o;
+        GridIndex px, py;
+        float dist;
+        float frontD;
+    };
+    std::vector<PortCand> fwdCands;
+    std::vector<PortCand> rearCands;
+
+    VuListIterator oit(AllObjList);
+    for (Objective o = GetFirstObjective(&oit); o; o = GetNextObjective(&oit))
+    {
+        if (not NavalFriendlyPort(o, t) or o->GetObjectiveStatus() <= 0)
+            continue;
+        if (o == inport)
+            continue;
+        GridIndex ox, oy;
+        o->GetLocation(&ox, &oy);
+        if (not NavalPortHasWater(ox, oy))
+            continue;
+        float d = Distance(x, y, ox, oy);
+        if (d < 25.0F or d > 480.0F)
+            continue;
+
+        float fd = DistanceToFront(ox, oy);
+        PortCand pc = {o, ox, oy, d, fd};
+        if (fd < myFront - 45.0F)
+            fwdCands.push_back(pc);
+        else if (fd > myFront + 45.0F)
+            rearCands.push_back(pc);
+    }
+
+    // Decide direction:
+    //  - If at a forward port (no ports much closer to front, or rear ports exist and we're near the front),
+    //    sail back north/rear EMPTY (NORD_NONE) to reload.
+    //  - Otherwise sail toward a forward port LOADED (NORD_TRANSPORT).
+    bool goForward = true;
+    if (inport and not rearCands.empty() and (fwdCands.empty() or myFront < 130.0F))
+        goForward = false;
+    else if (fwdCands.empty())
+        goForward = false;
+
+    std::vector<PortCand> &pool = goForward ? fwdCands : rearCands;
+    if (pool.empty())
+        return 0;
+
+    // Sort: forward wants lowest frontD (closest to the fight); rear wants highest frontD (safest source port)
+    for (size_t i = 1; i < pool.size(); i++)
+    {
+        for (size_t j = i; j > 0; j--)
+        {
+            bool better = goForward ? (pool[j].frontD < pool[j - 1].frontD)
+                                    : (pool[j].frontD > pool[j - 1].frontD);
+            if (better)
+                std::swap(pool[j], pool[j - 1]);
+            else
+                break;
+        }
+    }
+
+    // Try top candidates (slight randomization among top 3 so convoys spread across Wonsan/Kosong/Hungnam etc.)
+    int topN = (int)pool.size();
+    if (topN > 4) topN = 4;
+    int startIdx = (topN > 1) ? (rand() % (topN > 3 ? 3 : topN)) : 0;
+
+    for (int k = 0; k < topN; k++)
+    {
+        const PortCand &pc = pool[(startIdx + k) % topN];
+        // Target an open-water anchorage cell (within 1-2 km of the port) so the convoy never steps onto a cost=99 land cell
+        GridIndex ax = pc.px, ay = pc.py;
+        if (not ShipWater(ax, ay))
+        {
+            if (not NavalFindWaterNear(pc.px, pc.py, 1, 2, &ax, &ay))
+                continue;
+        }
+        // Use open-sea A* with same-coast detour cap (bypasses 96-cell PathClass limit!)
+        std::vector<std::pair<GridIndex, GridIndex>> wps;
+        const float maxKm = pc.dist * 1.95F + 50.0F;
+        int pathKm = NavalSeaAStar(x, y, ax, ay, maxKm, wps);
+        if (pathKm <= 0 or wps.empty())
+            continue;
+
+        tf->DisposeWayPoints();
+        CampaignTime now = Camp_GetCurrentTime();
+        for (size_t wi = 0; wi < wps.size(); wi++)
+        {
+            WayPoint w = tf->AddUnitWP(wps[wi].first, wps[wi].second, 0, 60, now,
+                                       wi == 0 ? (int)rest : 0, 0);
+            w->SetWPFlags(WPF_REPEAT);
+        }
+        tf->SetCurrentWaypoint(1);
+        tf->SetUnitOrders(goForward ? NORD_TRANSPORT : NORD_NONE);
+        return 1;
+    }
+
+    return 0;
+}
+
+// Loaded convoy arrived at destination port: deliver real fuel or ground supply scaled by
+// surviving ship fraction and destination port operational status.
+static void NavalConvoyDeliver(TaskForce tf, Objective port)
+{
+    if (not g_bNavalConvoys or not tf or not port or g_nNavalConvoyLoad <= 0)
+        return;
+
+    const int st = tf->GetSType();
+    if (st not_eq STYPE_UNIT_SEA_TANKER and st not_eq STYPE_UNIT_SEA_SUPPLY and
+        st not_eq STYPE_UNIT_SEA_TRANSPORT)
+        return;
+
+    int full = tf->GetFullstrengthVehicles();
+    int have = tf->GetTotalVehicles();
+    if (have <= 0)
+        return;
+    float hullFrac = (full > 0) ? ((float)have / (float)full) : 1.0F;
+    if (hullFrac > 1.0F) hullFrac = 1.0F;
+
+    int portStat = port->GetObjectiveStatus();
+    if (portStat <= 0)
+        return;
+    float portFrac = (float)(portStat > 100 ? 100 : portStat) * 0.01F;
+
+    int load = (int)((float)g_nNavalConvoyLoad * hullFrac * portFrac + 0.5F);
+    if (load < 1)
+        return;
+
+    Team pt = port->GetTeam();
+    if (not TeamInfo[pt])
+        pt = tf->GetTeam();
+    if (not TeamInfo[pt])
+        return;
+
+    GridIndex px, py;
+    port->GetLocation(&px, &py);
+
+    if (st == STYPE_UNIT_SEA_TANKER)
+    {
+        // Fuel convoy: directly top up friendly/allied air squadrons within 65 km of the port,
+        // and put the remainder into the port owner's national FuelAvail pool.
+        int rem = load;
+        VuListIterator sit(AllAirList);
+        for (Unit u = GetFirstUnit(&sit); u and rem > 0; u = GetNextUnit(&sit))
+        {
+            if (not u->IsSquadron() or u->IsDead())
+                continue;
+            if (u->GetTeam() not_eq pt and
+                GetRoE(u->GetTeam(), pt, ROE_AIR_USE_BASES) not_eq ROE_ALLOWED)
+                continue;
+            GridIndex ux, uy;
+            u->GetLocation(&ux, &uy);
+            if (Distance(px, py, ux, uy) > 65.0F)
+                continue;
+            int share = rem / 2;
+            if (share < 10) share = rem;
+            if (share > rem) share = rem;
+            u->SupplyUnit(0, share);
+            rem -= share;
+        }
+        if (rem > 0)
+            TeamInfo[pt]->SetFuelAvail(TeamInfo[pt]->GetFuelAvail() + rem);
+
+        gNavalConvoyDiag[pt % 8][1]++;
+        gNavalConvoyDiag[pt % 8][3] += load;
+    }
+    else
+    {
+        // Supply / Transport convoy: distribute directly to friendly/allied ground battalions
+        // within 50 km of the port (nearest first, up to their need), remainder to SupplyAvail.
+        struct BatNeed { Unit u; float d; int need; };
+        std::vector<BatNeed> needs;
+        VuListIterator uit(AllUnitList);
+        for (Unit u = GetFirstUnit(&uit); u; u = GetNextUnit(&uit))
+        {
+            if (not u->IsBattalion() or u->IsDead())
+                continue;
+            if (GetRoE(u->GetTeam(), pt, ROE_GROUND_FIRE) == ROE_ALLOWED)
+                continue;
+            if (u->GetTeam() not_eq pt and
+                GetRoE(u->GetTeam(), pt, ROE_AIR_USE_BASES) not_eq ROE_ALLOWED)
+                continue;
+            GridIndex ux, uy;
+            u->GetLocation(&ux, &uy);
+            float d = Distance(px, py, ux, uy);
+            if (d > 50.0F)
+                continue;
+            int nd = u->GetUnitSupplyNeed(FALSE);
+            if (nd > 0)
+                needs.push_back({u, d, nd});
+        }
+
+        for (size_t i = 1; i < needs.size(); i++)
+            for (size_t j = i; j > 0 and needs[j].d < needs[j - 1].d; j--)
+                std::swap(needs[j], needs[j - 1]);
+
+        int rem = load;
+        for (const BatNeed &bn : needs)
+        {
+            if (rem <= 0) break;
+            int give = (bn.need < rem) ? bn.need : rem;
+            if (give > 0)
+            {
+                bn.u->SupplyUnit(give, 0);
+                rem -= give;
+            }
+        }
+        if (rem > 0)
+            TeamInfo[pt]->SetSupplyAvail(TeamInfo[pt]->GetSupplyAvail() + rem);
+
+        gNavalConvoyDiag[pt % 8][2]++;
+        gNavalConvoyDiag[pt % 8][3] += load;
+    }
+}
+
+// Find a valid theater-appropriate TaskForce class ID (tid) for STYPE_UNIT_SEA_TANKER or STYPE_UNIT_SEA_SUPPLY.
+static ushort NavalFindConvoyTid(Team owner, int wantedStype)
+{
+    // First prefer cloning an existing friendly TaskForce of the same stype (exact theater 3D model)
+    VuListIterator uit(AllRealList);
+    for (Unit u = GetFirstUnit(&uit); u; u = GetNextUnit(&uit))
+    {
+        if (u->IsTaskForce() and not u->IsDead() and u->GetSType() == wantedStype and
+            (u->GetTeam() == owner or GetRoE(u->GetTeam(), owner, ROE_AIR_USE_BASES) == ROE_ALLOWED))
+            return u->Type();
+    }
+
+    // Fallback: pick any existing TaskForce of the same stype in the scenario
+    uit = VuListIterator(AllRealList);
+    for (Unit u = GetFirstUnit(&uit); u; u = GetNextUnit(&uit))
+    {
+        if (u->IsTaskForce() and not u->IsDead() and u->GetSType() == wantedStype)
+            return u->Type();
+    }
+
+    // Last resort: scan Falcon4ClassTable for a populated DOMAIN_SEA TaskForce class of wantedStype
+    ushort tid = GetClassID(DOMAIN_SEA, CLASS_UNIT, TYPE_TASKFORCE, wantedStype, SPTYPE_ANY, 0, 0, 0);
+    if (tid)
+        return (ushort)(tid + VU_LAST_ENTITY_TYPE);
+
+    return 0;
+}
+
+// Spawn replacement merchant convoys on under-served Rear->Front coastal corridors (e.g. NK East & West coasts).
+void NavalConvoyTick(Team owner)
+{
+    if (not g_bNavalConvoys or g_nNavalConvoyRespawnH <= 0 or not TeamInfo[owner])
+        return;
+
+    const CampaignTime now = TheCampaign.CurrentTime;
+    static CampaignTime s_lastReset = 0;
+    static CampaignTime s_lastTeamTick[NUM_TEAMS] = {0};
+    static std::map<int, CampaignTime> s_corridorLastSpawn;
+
+    if (now < s_lastReset)
+    {
+        memset(s_lastTeamTick, 0, sizeof(s_lastTeamTick));
+        s_corridorLastSpawn.clear();
+    }
+    s_lastReset = now;
+
+    // Wait 1 hour after campaign start so initial setup settles, and rate-limit to once per 30 min per team
+    if (now < 1 * CampaignHours)
+        return;
+    if (s_lastTeamTick[owner] > 0 and now - s_lastTeamTick[owner] < 30 * CampaignMinutes)
+        return;
+    s_lastTeamTick[owner] = now;
+
+    // Collect this team's own working water-accessible ports
+    struct PortInfo {
+        Objective o;
+        GridIndex x, y;
+        float frontD;
+        int status;
+    };
+    std::vector<PortInfo> myPorts;
+    {
+        VuListIterator oit(AllObjList);
+        for (Objective o = GetFirstObjective(&oit); o; o = GetNextObjective(&oit))
+        {
+            if (o->GetType() not_eq TYPE_PORT or o->GetTeam() not_eq owner)
+                continue;
+            int st = o->GetObjectiveStatus();
+            if (st <= 0)
+                continue;
+            GridIndex ox, oy;
+            o->GetLocation(&ox, &oy);
+            if (not NavalPortHasWater(ox, oy))
+                continue;
+            myPorts.push_back({o, ox, oy, DistanceToFront(ox, oy), st});
+        }
+    }
+    if (myPorts.size() < 2)
+        return;
+
+    // Sort ports farthest-from-front first to pick distinct Rear Source Ports (>160 km apart = distinct coasts)
+    for (size_t i = 1; i < myPorts.size(); i++)
+        for (size_t j = i; j > 0 and myPorts[j].frontD > myPorts[j - 1].frontD; j--)
+            std::swap(myPorts[j], myPorts[j - 1]);
+
+    std::vector<PortInfo> corridors;
+    for (const PortInfo &p : myPorts)
+    {
+        if (p.status <= 25 or p.frontD < 120.0F)
+            continue;
+        bool dupCoast = false;
+        for (const PortInfo &c : corridors)
+        {
+            if (Distance(p.x, p.y, c.x, c.y) < 160.0F)
+            {
+                dupCoast = true;
+                break;
+            }
+        }
+        if (dupCoast)
+            continue;
+
+        // Verify at least one forward port exists on this coast within 480 km and >=70 km closer to front
+        bool hasForward = false;
+        for (const PortInfo &f : myPorts)
+        {
+            if (f.frontD < p.frontD - 70.0F and Distance(p.x, p.y, f.x, f.y) <= 480.0F)
+            {
+                hasForward = true;
+                break;
+            }
+        }
+        if (hasForward)
+            corridors.push_back(p);
+    }
+
+    if (corridors.empty())
+        return;
+
+    // Count existing live support ships for this team
+    struct SupPos { GridIndex x, y; int st; };
+    std::vector<SupPos> existing;
+    {
+        VuListIterator uit(AllRealList);
+        for (Unit u = GetFirstUnit(&uit); u; u = GetNextUnit(&uit))
+        {
+            if (u->IsTaskForce() and not u->IsDead() and u->GetTeam() == owner and
+                NavalIsSupportShip((TaskForce)u))
+            {
+                GridIndex ux, uy;
+                u->GetLocation(&ux, &uy);
+                existing.push_back({ux, uy, u->GetSType()});
+            }
+        }
+    }
+
+    // Cap total live support ships per team so we never flood the map
+    if ((int)existing.size() >= 8)
+        return;
+
+    const CampaignTime cooldown = (CampaignTime)g_nNavalConvoyRespawnH * CampaignHours;
+
+    for (const PortInfo &rear : corridors)
+    {
+        int key = (owner << 16) | (rear.o->GetCampID() & 0xFFFF);
+        auto it = s_corridorLastSpawn.find(key);
+        if (it != s_corridorLastSpawn.end() and now - it->second < cooldown)
+            continue;
+
+        // Count live tankers & cargo ships already operating on this corridor (within 360 km of rear port)
+        int nTanker = 0, nSupply = 0;
+        for (const SupPos &sp : existing)
+        {
+            if (Distance(rear.x, rear.y, sp.x, sp.y) <= 360.0F)
+            {
+                if (sp.st == STYPE_UNIT_SEA_TANKER) nTanker++;
+                else nSupply++;
+            }
+        }
+        if (nTanker >= 1 and nSupply >= 1)
+            continue;
+
+        int wantStype = (nTanker == 0) ? STYPE_UNIT_SEA_TANKER : STYPE_UNIT_SEA_SUPPLY;
+        ushort tid = NavalFindConvoyTid(owner, wantStype);
+        if (not tid)
+            continue;
+
+        GridIndex wx = rear.x, wy = rear.y;
+        if (not ShipWater(wx, wy))
+        {
+            if (not NavalFindWaterNear(rear.x, rear.y, 1, 3, &wx, &wy))
+                continue;
+        }
+
+        TaskForce tf = NewTaskForce(tid);
+        if (not tf)
+            continue;
+
+        tf->SetOwner(rear.o->GetOwner());
+        tf->BuildElements();
+        if (tf->GetTotalVehicles() <= 0)
+            tf->SetNumVehicles(0, 1);
+        tf->ResetLocations(wx, wy);
+        tf->ResetDestinations(wx, wy);
+        tf->SetUnitSupply(100);
+        vuDatabase->Insert(tf);
+
+        // Immediately route it southbound on a loaded convoy run; if no same-coast route exists, clean up
+        if (not NavalPlanConvoy(tf, wx, wy, rear.o, 5 * CampaignMinutes))
+        {
+            tf->KillUnit();
+            continue;
+        }
+
+        s_corridorLastSpawn[key] = now;
+        gNavalConvoyDiag[owner % 8][0]++;
+        existing.push_back({wx, wy, wantStype});
+    }
+}
+
+// Find an open-water cell in the annulus [minR, maxR] around (cx, cy), preferring cells near (minR + maxR)/2
+// that stay clear of land. Returns 1 if found.
+int NavalFindWaterNear(GridIndex cx, GridIndex cy, int minR, int maxR,
+                       GridIndex *outX, GridIndex *outY)
+{
+    if (minR < 1) minR = 1;
+    if (maxR < minR) maxR = minR;
+
+    // Try rings outward from a comfortable standoff radius
+    int midR = (minR + maxR) / 2;
+    for (int dr = 0; dr <= (maxR - minR); dr++)
+    {
+        int radii[2] = {midR + dr, midR - dr};
+        for (int pass = 0; pass < 2; pass++)
+        {
+            int r = radii[pass];
+            if (r < minR or r > maxR or (dr == 0 and pass == 1))
+                continue;
+            // Sample 16 bearings around the ring (randomized start so ships spread out)
+            int start = rand() % 16;
+            for (int k = 0; k < 16; k++)
+            {
+                float a = (float)((start + k) % 16) * (6.2831853F / 16.0F);
+                GridIndex qx = (GridIndex)(cx + (float)cos(a) * (float)r);
+                GridIndex qy = (GridIndex)(cy + (float)sin(a) * (float)r);
+                if (qx >= 1 and qy >= 1 and qx < Map_Max_X - 1 and qy < Map_Max_Y - 1 and
+                    ShipWater(qx, qy))
+                {
+                    *outX = qx;
+                    *outY = qy;
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+// NTM tactical order: plot an A* water route to (tx, ty) and assign newOrder (NORD_ATTACK / NORD_BOMBARD).
+int NavalOrderMove(TaskForce tf, GridIndex tx, GridIndex ty, int newOrder)
+{
+    GridIndex x, y;
+    if (not tf or tf->IsDead())
+        return 0;
+
+    if (not ShipWater(tx, ty))
+        return 0;
+
+    tf->GetLocation(&x, &y);
+
+    // Already right at target water cell: just set order and hold
+    if (Distance(x, y, tx, ty) <= 4.0F)
+    {
+        tf->DisposeWayPoints();
+        tf->SetUnitOrders((uchar)newOrder);
+        return 1;
+    }
+
+    if (not NavalRoute(tf, x, y, tx, ty, 0))
+        return 0;
+
+    tf->SetUnitOrders((uchar)newOrder);
+    return 1;
 }
 
 int TaskForceOrderStation(TaskForce tf, GridIndex tx, GridIndex ty)
@@ -880,16 +1689,82 @@ int TaskForceClass::MoveUnit(CampaignTime time)
     // Check for mode a
     o = FindNearestObjective(x, y, NULL, 1);
 
+    // NavalFixes: run in-port docking (resupply, PortCargoHours, one-shot tanker/convoy unload)
+    // BEFORE the NORD_STATION early return so player-ordered "Dock at port" actually works.
+    // Check within 3 km (harbor anchorage) so ships don't have to step onto a port's dry-land center cell.
+    Objective dockPort = NULL;
+    if (g_bNavalFixes and not w)
+    {
+        if (o and NavalFriendlyPort(o, GetTeam()) and o->GetObjectiveStatus() > 0)
+            dockPort = o;
+        else
+            dockPort = NavalFindPort(this, x, y, 0, 4, FALSE);
+
+        Objective port = dockPort;
+        if (port)
+        {
+            SupplyPortDocked(port, this);
+
+            // Cap rearming by port operational status and draw modestly from port owner's supply pool
+            int cap = port->GetObjectiveStatus();
+            if (cap > 100) cap = 100;
+            if (GetUnitSupply() < cap)
+            {
+                int need = cap - GetUnitSupply();
+                Team pt = port->GetTeam();
+                if (TeamInfo[pt])
+                {
+                    int cost = need / 4;
+                    if (cost < 1) cost = 1;
+                    int avail = TeamInfo[pt]->GetSupplyAvail();
+                    if (avail > 0)
+                    {
+                        int pay = (cost < avail) ? cost : avail;
+                        TeamInfo[pt]->SetSupplyAvail(avail - pay);
+                    }
+                }
+                SetUnitSupply(cap);
+                gNavalFixDiag[GetTeam() % 8][7]++;
+            }
+
+            // One-shot fuel/supply delivery on arrival (either AI NORD_TRANSPORT or player NORD_STATION finishing waypoints)
+            const bool justArrivedStation =
+                (GetUnitOrders() == NORD_STATION and GetFirstUnitWP() not_eq NULL);
+            if (GetUnitOrders() == NORD_TRANSPORT or justArrivedStation)
+            {
+                NavalDeliverFuel(this, port);
+                NavalConvoyDeliver(this, port);
+                if (GetUnitOrders() == NORD_TRANSPORT)
+                    SetUnitOrders(NORD_NONE);
+                else
+                    DisposeWayPoints(); // prevent repeat unload while holding NORD_STATION in port
+            }
+        }
+    }
+
     // Artscout - 2026: a player-ordered ship holds its station once it has arrived
     if (not w and GetUnitOrders() == NORD_STATION)
         return TRUE;
 
+    // NavalTactics: warships on NORD_BOMBARD hold firing station until NTM retasks them
+    // or their ammunition drops below 30% (at which point they return to port to rearm).
+    if (g_nNavalTactics > 0 and not w and GetUnitOrders() == NORD_BOMBARD)
+    {
+        if (GetUnitSupply() >= 30)
+            return TRUE;
+        SetUnitOrders(NORD_NONE);
+    }
+    if (g_nNavalTactics > 0 and not w and GetUnitOrders() == NORD_ATTACK)
+    {
+        SetUnitOrders(NORD_NONE);
+    }
+
     // Artscout - 2026 (NAVAL AI): plan the next leg instead of idling
     if (g_nNavalAI and not w)
     {
-        Objective port = (o and o->GetType() == TYPE_PORT) ? o : NULL;
+        Objective port = dockPort ? dockPort : ((o and o->GetType() == TYPE_PORT) ? o : NULL);
 
-        if (port and port->GetTeam() == GetTeam())
+        if (not g_bNavalFixes and port and port->GetTeam() == GetTeam())
         {
             SupplyPortDocked(port, this); // PortCargoHours: this port has seen a cargo ship (supply.cpp)
 
@@ -897,10 +1772,11 @@ int TaskForceClass::MoveUnit(CampaignTime time)
             if (GetUnitSupply() < 100)
                 SetUnitSupply(100);
 
-            // A tanker that has finished a voyage unloads here
+            // A tanker/convoy that has finished a voyage unloads here
             if (GetUnitOrders() == NORD_TRANSPORT)
             {
-                NavalDeliverFuel(this);
+                NavalDeliverFuel(this, port);
+                NavalConvoyDeliver(this, port);
                 SetUnitOrders(NORD_NONE);
             }
         }
@@ -1024,6 +1900,20 @@ int TaskForceClass::MoveUnit(CampaignTime time)
             //this moves the unit
             const int wanted = DirectionTo(ox, oy, nx, ny, x, y); // before the turn limit, for campsim NAVAL
 
+            // NavalFixes: never let the 45-degree turn clamp push a ship onto a cost=99 land cell
+            // when the A* waypoint direction itself stays on open water.
+            if (g_bNavalFixes and h <= 7 and wanted <= 7 and h not_eq wanted)
+            {
+                GridIndex hx = (GridIndex)(x + dx[h]), hy = (GridIndex)(y + dy[h]);
+                GridIndex wx2 = (GridIndex)(x + dx[wanted]), wy2 = (GridIndex)(y + dy[wanted]);
+                if (hx >= 0 and hy >= 0 and hx < Map_Max_X and hy < Map_Max_Y and
+                    wx2 >= 0 and wy2 >= 0 and wx2 < Map_Max_X and wy2 < Map_Max_Y and
+                    not ShipWater(hx, hy) and ShipWater(wx2, wy2))
+                {
+                    h = (CampaignHeading)wanted;
+                }
+            }
+
             if (ChangeUnitLocation(h) > 0)
             {
                 last_direction = h;
@@ -1036,6 +1926,27 @@ int TaskForceClass::MoveUnit(CampaignTime time)
                     extern int gNavalDiag[8][8];
                     gNavalDiag[GetTeam() % 8][4]++;
                     gNavalDiag[GetTeam() % 8][5] += (h not_eq wanted) ? 1 : 0;
+                }
+
+                // NavalFixes: keep carrier-based squadrons glued to the carrier as it sails
+                if (g_bNavalFixes and GetSType() == STYPE_UNIT_CARRIER and
+                    GetNumVehicles(0) > 0)
+                {
+                    VuListIterator sit(AllAirList);
+                    for (Unit u = GetFirstUnit(&sit); u; u = GetNextUnit(&sit))
+                    {
+                        if (u->IsSquadron() and not u->IsDead() and
+                            ((Squadron)u)->GetUnitAirbaseID() == Id())
+                        {
+                            GridIndex sx2, sy2;
+                            u->GetLocation(&sx2, &sy2);
+                            if (sx2 not_eq mx or sy2 not_eq my)
+                            {
+                                u->SetLocation(mx, my);
+                                gNavalFixDiag[u->GetTeam() % 8][1]++;
+                            }
+                        }
+                    }
                 }
             }
             else
@@ -1758,6 +2669,7 @@ int TaskForceClass::ChooseTarget(void)
     float d, react_distance, air_react_distance;
     int react, best_reaction = 1, best_air_react = 1, combat, retval = 0,
                pass = 0, spot = 0, estr = 0, capture = 0, nomove = 0;
+    int surf_combat = 0, air_combat = 0;
     int search_dist;
     Team who;
 
@@ -1812,7 +2724,10 @@ int TaskForceClass::ChooseTarget(void)
                 react_distance = d;
                 react_against = e;
                 SetEngaged(1);
-                SetCombat(combat);
+                if (g_bNavalFixes)
+                    surf_combat = combat;
+                else
+                    SetCombat(combat);
             }
             else if (e->IsFlight() and react >= best_air_react and
                      d < air_react_distance)
@@ -1860,11 +2775,68 @@ int TaskForceClass::ChooseTarget(void)
                     SetEmitting(1);
 
                 SetEngaged(1);
-                SetCombat(combat);
+                if (g_bNavalFixes)
+                    air_combat = combat;
+                else
+                    SetCombat(combat);
             }
         }
 
         e = (CampEntity)detit.GetNext();
+    }
+
+    if (g_bNavalFixes and (surf_combat or air_combat))
+        SetCombat(1);
+
+    // NavalFixes: warships on NORD_BOMBARD with no enemy unit in range can shell
+    // enemy coastal high-value objectives within weapon range (capped at 40 km).
+    if (g_bNavalFixes and not react_against and orders == NORD_BOMBARD and
+        GetUnitSupply() >= 30)
+    {
+        int bomRng = GetAproxWeaponRange(NoMove);
+        if (bomRng > 40) bomRng = 40;
+        if (bomRng >= 4)
+        {
+            GridIndex sx, sy, ox, oy;
+            GetLocation(&sx, &sy);
+            Objective bestObj = NULL;
+            float bestScore = -1.0F;
+            VuListIterator oit(AllObjList);
+            for (Objective obj = GetFirstObjective(&oit); obj; obj = GetNextObjective(&oit))
+            {
+                if (GetRoE(who, obj->GetTeam(), ROE_NAVAL_BOMBARD) not_eq ROE_ALLOWED)
+                    continue;
+                if (obj->GetObjectiveStatus() <= 25)
+                    continue;
+                const int ot = obj->GetType();
+                if (ot not_eq TYPE_PORT and ot not_eq TYPE_AIRBASE and
+                    ot not_eq TYPE_DEPOT and ot not_eq TYPE_ARMYBASE and
+                    ot not_eq TYPE_REFINERY and ot not_eq TYPE_FACTORY and
+                    ot not_eq TYPE_RADAR and ot not_eq TYPE_SAM_SITE and
+                    ot not_eq TYPE_POWERPLANT and ot not_eq TYPE_COM_CONTROL)
+                    continue;
+                obj->GetLocation(&ox, &oy);
+                float od = Distance(sx, sy, ox, oy);
+                if (od <= (float)bomRng)
+                {
+                    float sc = (float)obj->GetObjectiveStatus() - od;
+                    if (ot == TYPE_PORT or ot == TYPE_AIRBASE or ot == TYPE_SAM_SITE)
+                        sc += 40.0F;
+                    if (sc > bestScore)
+                    {
+                        bestScore = sc;
+                        bestObj = obj;
+                    }
+                }
+            }
+            if (bestObj)
+            {
+                react_against = bestObj;
+                SetEngaged(1);
+                SetCombat(1);
+                gNavalFixDiag[who % 8][5]++;
+            }
+        }
     }
 
     SetOdds((GetTotalVehicles() * 10) / (estr + 10));
@@ -1886,7 +2858,7 @@ int TaskForceClass::ChooseTarget(void)
     }
     else if (artTarget and
              (not artTarget->IsUnit() or ((Unit)artTarget)->Engaged()) and
-             orders == GORD_SUPPORT)
+             orders == (g_bNavalFixes ? NORD_BOMBARD : GORD_SUPPORT))
     {
         // Keep blowing away this target until the target gets out of range, disengages, or we get new orders
         // (Target will get reset after a null DoCombat result)

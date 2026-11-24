@@ -3285,7 +3285,12 @@ void LoadForceLevelHistory()
 
             _stprintf(buffer, "%1ld", MaxValue);
             stats[i]->SetYLabel(2, buffer);
-            _stprintf(buffer, "%1ld", (MaxValue - MinValue) / 2);
+            {
+                extern bool g_bCampaignUiFixes;
+                long midVal = g_bCampaignUiFixes ? (MaxValue + MinValue) / 2
+                                                 : (MaxValue - MinValue) / 2;
+                _stprintf(buffer, "%1ld", midVal);
+            }
             stats[i]->SetYLabel(1, buffer);
             _stprintf(buffer, "%1ld", MinValue);
             stats[i]->SetYLabel(0, buffer);
@@ -3975,3 +3980,123 @@ void StartCampaignCB(long, short hittype, C_Base *control)
     UpdateRemoteCompression();
     CloseWindowCB(STARTCAMP_WIN, hittype, control);
 }
+
+static BOOL ToggleCampaignSubWindow(long winID, long btnID)
+{
+    if (not gMainHandler)
+        return FALSE;
+
+    if (gMainHandler->GetWindowFlags(winID) bitand C_BIT_ENABLED)
+    {
+        C_Window *w = gMainHandler->FindWindow(winID);
+        if (w)
+        {
+            C_Button *closeBtn = (C_Button *)w->FindControl(CLOSE_WINDOW);
+            if (closeBtn and closeBtn->GetCallback())
+                closeBtn->GetCallback()(closeBtn->GetID(), C_TYPE_LMOUSEUP, closeBtn);
+            else
+                gMainHandler->HideWindow(w);
+        }
+        return TRUE;
+    }
+
+    for (C_Window *w = gMainHandler->_GetFirstWindow(); w;
+         w = gMainHandler->_GetNextWindow(w))
+    {
+        C_Button *btn = (C_Button *)w->FindControl(btnID);
+        if (btn and btn->GetCallback())
+        {
+            btn->GetCallback()(btn->GetID(), C_TYPE_LMOUSEUP, btn);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static BOOL CampaignScreenHotKeyImpl(unsigned char key, unsigned char, unsigned char shift)
+{
+    extern bool g_bCampaignUiFixes;
+    if (not g_bCampaignUiFixes or not gMainHandler)
+        return FALSE;
+    if (shift bitand (_CTRL_DOWN_ bitor _ALT_DOWN_))
+        return FALSE;
+    if (gMainHandler->GetSection() not_eq 200 or not TheCampaign.IsLoaded() or
+        (TheCampaign.Flags bitand CAMP_TACTICAL_EDIT))
+        return FALSE;
+    if (not(gMainHandler->GetWindowFlags(CP_TOOLBAR) bitand C_BIT_ENABLED))
+        return FALSE;
+
+    switch (key)
+    {
+    case DIK_SPACE:
+        if (not gTimeModeServer and not g_bServer)
+        {
+            const int nextRatio = (targetCompressionRatio == 0) ? 1 : 0;
+            SetTimeCompression(nextRatio);
+            InitTimeCompressionBox(nextRatio);
+            return TRUE;
+        }
+        return FALSE;
+
+    case DIK_1:
+    case DIK_2:
+    case DIK_3:
+    case DIK_4:
+        if (not gTimeModeServer and not g_bServer)
+        {
+            const int ratios[4] = {1, 2, 4, 8};
+            const int r = ratios[key - DIK_1];
+            SetTimeCompression(r);
+            InitTimeCompressionBox(r);
+            return TRUE;
+        }
+        return FALSE;
+
+    case DIK_A:
+        return ToggleCampaignSubWindow(ATO_WIN, ATO_BUTTON);
+
+    case DIK_O:
+        return ToggleCampaignSubWindow(OOB_WIN, CAMP_OOB_BUTTON);
+
+    case DIK_F:
+        return ToggleCampaignSubWindow(FLIGHT_PLAN_WIN, FLIGHT_PLAN_BUTTON);
+
+    case DIK_M:
+        return ToggleCampaignSubWindow(MUNITIONS_WIN, MUNITIONS_BUTTON);
+
+    case DIK_B:
+        return ToggleCampaignSubWindow(BRIEF_WIN, BRIEF_BUTTON);
+
+    case DIK_EQUALS:
+    case DIK_ADD:
+        if (gMapMgr)
+        {
+            gMapMgr->ZoomIn();
+            gMapMgr->DrawMap();
+            return TRUE;
+        }
+        return FALSE;
+
+    case DIK_MINUS:
+    case DIK_SUBTRACT:
+        if (gMapMgr)
+        {
+            gMapMgr->ZoomOut();
+            gMapMgr->DrawMap();
+            return TRUE;
+        }
+        return FALSE;
+
+    default:
+        return FALSE;
+    }
+}
+
+static struct CampaignHotKeyRegistrar
+{
+    CampaignHotKeyRegistrar()
+    {
+        extern BOOL (*g_pCampaignHotKeyHook)(unsigned char, unsigned char, unsigned char);
+        g_pCampaignHotKeyHook = CampaignScreenHotKeyImpl;
+    }
+} s_campaignHotKeyRegistrar;

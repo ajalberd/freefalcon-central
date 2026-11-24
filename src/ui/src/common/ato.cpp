@@ -124,6 +124,43 @@ void UpdateTeamName(long team)
     }
 }
 
+static bool IsFlightPlayerFlyable(Flight fl)
+{
+    if (not fl or fl->IsDead() or not fl->Final() or fl->GetTotalVehicles() <= 0)
+        return false;
+    if (FalconLocalSession and fl->GetTeam() not_eq FalconLocalSession->GetTeam())
+        return false;
+    if (TheCampaign.NumberOfValidTypes == CAMP_FLY_ANY_AIRCRAFT)
+        return true;
+    // VALIDAC.ACT lists TYPE_SQUADRON class IDs, so validate the flight's parent squadron.
+    Unit sq = fl->GetUnitSquadron();
+    return sq ? (TheCampaign.IsValidAircraftType(sq) != 0) : false;
+}
+
+static Flight FindPackageJoinableFlight(Package pkg)
+{
+    if (not pkg or not pkg->Final())
+        return NULL;
+    for (Flight fl = (Flight)pkg->GetFirstUnitElement(); fl;
+         fl = (Flight)pkg->GetNextUnitElement())
+    {
+        if (IsFlightPlayerFlyable(fl))
+            return fl;
+    }
+    return NULL;
+}
+
+static void FormatShortCampTime(CampaignTime t, _TCHAR *out, size_t outSize)
+{
+    _TCHAR full[32] = {0};
+    GetTimeString(t, full, FALSE);
+    // GetTimeString produces "HH:MM:SS" — trim to "HH:MM" for compact ATO rows
+    if (_tcslen(full) >= 5 and full[2] == ':')
+        full[5] = 0;
+    _tcsncpy(out, full, outSize - 1);
+    out[outSize - 1] = 0;
+}
+
 void SelectATOItemCB(long, short hittype, C_Base *control)
 {
     TREELIST *item;
@@ -170,6 +207,20 @@ void SelectATOItemCB(long, short hittype, C_Base *control)
             gMapMgr->DrawMap();
         }
     }
+    else
+    {
+        extern bool g_bCampaignUiFixes;
+        if (g_bCampaignUiFixes and hittype == C_TYPE_LMOUSEUP and gMapMgr)
+        {
+            Flight fl = (Flight)vuDatabase->Find(gSelectedFlightID);
+            if (fl and fl->IsFlight() and not fl->IsDead())
+            {
+                gMapMgr->SetCurrentWaypointList(gSelectedFlightID);
+                gMapMgr->FitFlightPlan();
+                gMapMgr->DrawMap();
+            }
+        }
+    }
 
     // Right-click: select it (above) and join the flight and its squadron
     if (hittype == C_TYPE_RMOUSEUP)
@@ -180,8 +231,10 @@ void SelectATOPackageCB(long, short hittype, C_Base *control)
 {
     C_ATO_Package *package;
     VU_ID *tmpID;
+    extern bool g_bCampaignUiFixes;
 
-    if (hittype not_eq C_TYPE_LMOUSEUP)
+    if (hittype not_eq C_TYPE_LMOUSEUP and
+        (not g_bCampaignUiFixes or hittype not_eq C_TYPE_RMOUSEUP))
         return;
 
     package = (C_ATO_Package *)control;
@@ -202,15 +255,41 @@ void SelectATOPackageCB(long, short hittype, C_Base *control)
             gSelectedPackage = FalconNullId;
     }
 
+    if (g_bCampaignUiFixes and hittype == C_TYPE_RMOUSEUP)
+    {
+        Package pkg = (Package)vuDatabase->Find(gSelectedPackage);
+        Flight joinFlt = FindPackageJoinableFlight(pkg);
+        if (joinFlt)
+            JoinFlightFromATO(joinFlt);
+        return;
+    }
+
     if (package->GetWPState())
     {
         // Add a bunch of waypoints to the map
         ShowPackageWPs(gSelectedPackage);
+
+        if (g_bCampaignUiFixes and gMapMgr)
+        {
+            Package pkg = (Package)vuDatabase->Find(gSelectedPackage);
+            if (pkg and pkg->Final())
+            {
+                Flight lead = (Flight)pkg->GetFirstUnitElement();
+                if (lead and not lead->IsDead())
+                {
+                    gMapMgr->SetCurrentWaypointList(lead->Id());
+                    gMapMgr->FitFlightPlan();
+                }
+            }
+            gMapMgr->DrawMap();
+        }
     }
     else
     {
         // Remove a bunch of waypoints from the map
         HidePackageWPs(gSelectedPackage);
+        if (g_bCampaignUiFixes and gMapMgr)
+            gMapMgr->DrawMap();
     }
 }
 
@@ -428,6 +507,22 @@ C_ATO_Flight *BuildATOFlightInfo(Flight fl)
     else
         _tcscpy(buffer, "Kevin, what airbase am I at?");
 
+    {
+        extern bool g_bCampaignUiFixes;
+        if (g_bCampaignUiFixes)
+        {
+            WayPoint firstWp = fl->GetFirstUnitWP();
+            if (firstWp)
+            {
+                _TCHAR tbuf[16];
+                FormatShortCampTime(firstWp->GetWPDepartureTime(), tbuf, sizeof(tbuf));
+                _TCHAR combined[200];
+                _stprintf(combined, "%s  (T/O %s)", buffer, tbuf);
+                _tcscpy(buffer, combined);
+            }
+        }
+    }
+
     newinfo->SetAirbase(54, 35,
                         gStringMgr->GetText(gStringMgr->AddText(buffer)));
 
@@ -439,31 +534,73 @@ C_ATO_Package *BuildATOPackageInfo(Package pkg)
     C_ATO_Package *newinfo;
     _TCHAR buffer[200];
     int mistype;
+    extern bool g_bCampaignUiFixes;
 
     // Create new parent class
     newinfo = new C_ATO_Package;
     newinfo->Setup(pkg->GetCampID(), 0);
-    newinfo->SetWH(300, 22);
+    newinfo->SetWH(g_bCampaignUiFixes ? 380 : 300, 22);
     newinfo->InitPackage(gMainHandler);
     newinfo->SetVUID(pkg->Id());
     newinfo->SetUserNumber(0, pkg->GetTeam());
 
-    if (pkg->GetFirstUnitElement())
+    Flight leadFlt = (Flight)pkg->GetFirstUnitElement();
+    if (leadFlt)
     {
-        mistype = pkg->GetFirstUnitElement()->GetUnitMission();
-        _stprintf(buffer, "%s %1d - %s", gStringMgr->GetString(TXT_PACKAGE),
-                  pkg->GetCampID(), MissStr[mistype]);
-        newinfo->SetTitle(0, 0,
-                          gStringMgr->GetText(gStringMgr->AddText(buffer)));
+        mistype = leadFlt->GetUnitMission();
+        if (g_bCampaignUiFixes)
+        {
+            _TCHAR tgtBuf[120] = {0};
+            GetMissionTarget(pkg, leadFlt, tgtBuf);
+            if (_tcslen(tgtBuf) > 22)
+            {
+                tgtBuf[21] = '.';
+                tgtBuf[22] = 0;
+            }
+
+            CampaignTime tot = leadFlt->GetUnitTOT();
+            if (not tot and pkg->GetMissionRequest())
+                tot = pkg->GetMissionRequest()->tot;
+            _TCHAR tbuf[16] = {0};
+            if (tot)
+                FormatShortCampTime(tot, tbuf, sizeof(tbuf));
+
+            const _TCHAR *flyTag = FindPackageJoinableFlight(pkg) ? "* " : "";
+            if (tgtBuf[0] and tbuf[0])
+                _stprintf(buffer, "%sPkg %1d %s -> %s (%s)", flyTag,
+                          pkg->GetCampID(), MissStr[mistype], tgtBuf, tbuf);
+            else if (tgtBuf[0])
+                _stprintf(buffer, "%sPkg %1d %s -> %s", flyTag,
+                          pkg->GetCampID(), MissStr[mistype], tgtBuf);
+            else if (tbuf[0])
+                _stprintf(buffer, "%sPkg %1d %s (%s)", flyTag,
+                          pkg->GetCampID(), MissStr[mistype], tbuf);
+            else
+                _stprintf(buffer, "%s%s %1d - %s", flyTag,
+                          gStringMgr->GetString(TXT_PACKAGE), pkg->GetCampID(),
+                          MissStr[mistype]);
+            newinfo->SetTitle(18, 0,
+                              gStringMgr->GetText(gStringMgr->AddText(buffer)));
+        }
+        else
+        {
+            _stprintf(buffer, "%s %1d - %s", gStringMgr->GetString(TXT_PACKAGE),
+                      pkg->GetCampID(), MissStr[mistype]);
+            newinfo->SetTitle(0, 0,
+                              gStringMgr->GetText(gStringMgr->AddText(buffer)));
+        }
     }
     else
     {
         _tcscpy(buffer, "Error: Package doesn't have a flight");
-        newinfo->SetTitle(0, 0,
+        newinfo->SetTitle(g_bCampaignUiFixes ? 18 : 0, 0,
                           gStringMgr->GetText(gStringMgr->AddText(buffer)));
     }
 
-    newinfo->SetCheckBox(280, 0, BID_CHK1_OFF, BID_CHK1_ON);
+    if (g_bCampaignUiFixes)
+        newinfo->SetCheckBox(0, 2, BID_CHK1_OFF, BID_CHK1_ON);
+    else
+        newinfo->SetCheckBox(280, 0, BID_CHK1_OFF, BID_CHK1_ON);
     return (newinfo);
 }
 
@@ -652,6 +789,9 @@ C_ATO_Package *AddPackagetoATO(Package FltPkg)
 
     if (atopkg)
     {
+        extern bool g_bCampaignUiFixes;
+        if (g_bCampaignUiFixes)
+            atopkg->SetMenu(PACKAGE_POP);
         atopkg->SetFont(gATOAll->GetParent()->Font_);
         atopkg->SetCallback(SelectATOPackageCB);
         package = gATOAll->CreateItem(atopkg->GetID(), C_TYPE_MENU, atopkg);

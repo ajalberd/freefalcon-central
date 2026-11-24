@@ -160,6 +160,8 @@ void ResetToDefaults()
     long i;
     VuListIterator poit(POList);
     Objective o;
+    extern bool g_bCampaignUiFixes;
+    const Team myTeam = FalconLocalSession ? FalconLocalSession->GetTeam() : 0;
 
     o = (Objective)poit.GetFirst();
 
@@ -169,27 +171,49 @@ void ResetToDefaults()
 
         if (POD)
         {
-            for (i = 0; i < NUM_TEAMS; i++)
-                // POD->player_priority[i]=POD->air_priority[i];
-                POD->player_priority[i] = -1;
+            if (g_bCampaignUiFixes and myTeam > 0 and myTeam < NUM_TEAMS)
+            {
+                POD->player_priority[myTeam] = -1;
+            }
+            else
+            {
+                for (i = 0; i < NUM_TEAMS; i++)
+                    // POD->player_priority[i]=POD->air_priority[i];
+                    POD->player_priority[i] = -1;
 
-            POD->flags and_eq compl GTMOBJ_PLAYER_SET_PRIORITY;
+                POD->flags and_eq compl GTMOBJ_PLAYER_SET_PRIORITY;
+            }
         }
 
         o = (Objective)poit.GetNext();
     }
 
-    for (i = 0; i < NUM_TEAMS; i++)
+    if (g_bCampaignUiFixes and myTeam > 0 and myTeam < NUM_TEAMS and TeamInfo[myTeam])
     {
-        memcpy(TeamInfo[i]->SetAllObjTypePriority(),
+        memcpy(TeamInfo[myTeam]->SetAllObjTypePriority(),
                DefaultObjtypePriority[TAT_INTERDICT - 1],
                sizeof(uchar) * MAX_TGTTYPE);
-        memcpy(TeamInfo[i]->SetAllUnitTypePriority(),
+        memcpy(TeamInfo[myTeam]->SetAllUnitTypePriority(),
                DefaultUnittypePriority[TAT_INTERDICT - 1],
                sizeof(uchar) * MAX_UNITTYPE);
-        memcpy(TeamInfo[i]->SetAllMissionPriority(),
+        memcpy(TeamInfo[myTeam]->SetAllMissionPriority(),
                DefaultMissionPriority[TAT_INTERDICT - 1],
                sizeof(uchar) * AMIS_OTHER);
+    }
+    else
+    {
+        for (i = 0; i < NUM_TEAMS; i++)
+        {
+            memcpy(TeamInfo[i]->SetAllObjTypePriority(),
+                   DefaultObjtypePriority[TAT_INTERDICT - 1],
+                   sizeof(uchar) * MAX_TGTTYPE);
+            memcpy(TeamInfo[i]->SetAllUnitTypePriority(),
+                   DefaultUnittypePriority[TAT_INTERDICT - 1],
+                   sizeof(uchar) * MAX_UNITTYPE);
+            memcpy(TeamInfo[i]->SetAllMissionPriority(),
+                   DefaultMissionPriority[TAT_INTERDICT - 1],
+                   sizeof(uchar) * AMIS_OTHER);
+        }
     }
 }
 

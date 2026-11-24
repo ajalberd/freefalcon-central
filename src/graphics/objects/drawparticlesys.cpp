@@ -119,6 +119,8 @@ bool g_bGpuParticles = true;
 // That was fixed and hero now runs alongside the native cloud, hence ON.
 bool g_bHeroExplosions = true;
 
+extern bool g_bGroundCombatVfx;
+
 namespace
 {
 
@@ -431,10 +433,26 @@ void PS_TickHeroExplosions(int nowMs)
         inst.center[0] = e.cx - camPos.x;
         inst.center[1] = e.cy - camPos.y;
         inst.center[2] = e.cz - camPos.z;
+        float drawSize = e.size;
+        {
+            if (g_bGroundCombatVfx)
+            {
+                const float dist = sqrtf(inst.center[0] * inst.center[0] +
+                                         inst.center[1] * inst.center[1] +
+                                         inst.center[2] * inst.center[2]);
+                if (dist > 30000.0f)
+                {
+                    float boost = (dist - 30000.0f) / 90000.0f;
+                    if (boost > 1.5f)
+                        boost = 1.5f;
+                    drawSize *= (1.0f + boost);
+                }
+            }
+        }
         if (e.bottom)
             inst.center[2] -=
-                e.size * 0.5f; // base sits at the impact point (world up = -Z)
-        inst.size[0] = inst.size[1] = e.size;
+                drawSize * 0.5f; // base sits at the impact point (world up = -Z)
+        inst.size[0] = inst.size[1] = drawSize;
         inst.rot = e.rot;
         inst.color = (au << 24) | (au << 16) | (au << 8) |
                      au; // premult: scale RGB+A together
@@ -3709,8 +3727,14 @@ void DrawableParticleSys::PS_PolyRun(void)
             Distance = TheDXEngine.DX2D_GetDistance((D3DXVECTOR3 *)&Part.pos);
 
             // if out of Distance, end here
-            if (Distance > ppn.visibleDistance)
-                goto Skip;
+            {
+                extern bool g_bGroundCombatVfx;
+                const float maxVis = (g_bGroundCombatVfx and ppn.visibleDistance >= 50000.0f)
+                                         ? max(ppn.visibleDistance, 220000.0f)
+                                         : ppn.visibleDistance;
+                if (Distance > maxVis)
+                    goto Skip;
+            }
 
             // Update light in parameter if an emissive poly
             if (ppn.EmitLight and Distance < LightRadius)
@@ -4618,8 +4642,14 @@ void DrawableParticleSys::PS_ParticleRun(void)
                 float Distance =
                     TheDXEngine.DX2D_GetDistance((D3DXVECTOR3 *)&Part.pos);
 
-                if (Distance > ppn.visibleDistance)
-                    Cluster.Out = true;
+                {
+                    extern bool g_bGroundCombatVfx;
+                    const float maxVis = (g_bGroundCombatVfx and ppn.visibleDistance >= 50000.0f)
+                                             ? max(ppn.visibleDistance, 220000.0f)
+                                             : ppn.visibleDistance;
+                    if (Distance > maxVis)
+                        Cluster.Out = true;
+                }
 
                 // Check the whole cluster for light in range
                 if (Distance < Part.Radius * LIGHT_SIZE_CX)

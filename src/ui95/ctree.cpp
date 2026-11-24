@@ -1059,11 +1059,16 @@ BOOL C_TreeList::Process(long cID, short HitType)
         break;
 
     case C_TYPE_RMOUSEUP:
-        // Only ATO flight rows take a right-click (join the flight); the handler sends it
-        // here when the tree has no popup menu of its own.
-        if (CheckFlag_ == C_TYPE_ITEM and LastFound_ and LastFound_->Item_ and
-            LastFound_->Item_->_GetCType_() == _CNTL_FLIGHT_)
-            LastFound_->Item_->Process(cID, HitType);
+        // Only ATO flight rows (and package rows under g_bCampaignUiFixes) take a right-click
+        // to join; the handler sends it here when the tree has no popup menu of its own.
+        if (CheckFlag_ == C_TYPE_ITEM and LastFound_ and LastFound_->Item_)
+        {
+            extern bool g_bCampaignUiFixes;
+            const long ct = LastFound_->Item_->_GetCType_();
+            if (ct == _CNTL_FLIGHT_ or
+                (g_bCampaignUiFixes and ct == _CNTL_PACKAGE_))
+                LastFound_->Item_->Process(cID, HitType);
+        }
 
         break;
     }

@@ -34,6 +34,7 @@
 #include "ui95_ext.h"
 #include "uicomms.h"
 #include "userids.h"
+#include "playerop.h"
 #include "textids.h"
 #include "tac_class.h"
 #include "te_defs.h"
@@ -1195,6 +1196,18 @@ void SetupPackageControls(C_Window *win, C_Base *caller)
     // Initial clock times based off of either current time or actual package statistics
     takeoff = TheCampaign.CurrentTime + 2 * CampaignMinutes;
     tot = TheCampaign.CurrentTime + 30 * CampaignMinutes;
+    {
+        extern int g_nCampaignPkgPreRampMins;
+        const bool inCampaign =
+            not(TheCampaign.Flags bitand
+                (CAMP_TACTICAL bitor CAMP_TACTICAL_EDIT));
+        if (inCampaign and g_nCampaignPkgPreRampMins > 0)
+        {
+            const int leadMins = max(2, PlayerOptionsClass::RAMP_MINUTES + g_nCampaignPkgPreRampMins);
+            takeoff = TheCampaign.CurrentTime + leadMins * CampaignMinutes;
+            tot = takeoff + 30 * CampaignMinutes;
+        }
+    }
 
     if (new_package and new_package->GetUnitElement(0))
     {
@@ -1385,6 +1398,9 @@ void SetupPackageControls(C_Window *win, C_Base *caller)
 
     if (lbox)
     {
+        extern bool g_bCampaignUiFixes;
+        if (g_bCampaignUiFixes)
+            lbox->RemoveAllItems();
         for (i = 1; i <= ATO_OTHER; i++)
             lbox->AddItem(i, C_TYPE_ITEM, AtoMissStr[i]);
     }
@@ -1432,6 +1448,9 @@ void SetupPackageControls(C_Window *win, C_Base *caller)
 
     if (lbox)
     {
+        extern bool g_bCampaignUiFixes;
+        if (g_bCampaignUiFixes)
+            lbox->RemoveAllItems();
         lbox->AddItem(1, C_TYPE_ITEM, "A");
         lbox->AddItem(2, C_TYPE_ITEM, "B");
         lbox->AddItem(3, C_TYPE_ITEM, "C");
@@ -1439,6 +1458,17 @@ void SetupPackageControls(C_Window *win, C_Base *caller)
         lbox->AddItem(5, C_TYPE_ITEM, "E");
         lbox->AddItem(6, C_TYPE_ITEM, "F");
         lbox->SetValue(1);
+    }
+
+    // Hide dead "Edit" button (EditFlightInPackage is an empty stub)
+    {
+        extern bool g_bCampaignUiFixes;
+        if (g_bCampaignUiFixes)
+        {
+            C_Button *editBtn = (C_Button *)win->FindControl(EDIT_PACKAGE_FLIGHT);
+            if (editBtn)
+                editBtn->SetFlagBitOn(C_BIT_INVISIBLE);
+        }
     }
 
     // Setup time lock buttons
@@ -1905,7 +1935,14 @@ void tactical_make_package(long, short hittype, C_Base *)
             *(new_package->GetMissionRequest()) = mis;
             new_package->SetPackageFlags(MissionData[mis.mission].flags);
             new_package->SetFinal(0);
-            new_package->SetOwner(gSelectedTeam);
+            {
+                extern bool g_bCampaignUiFixes;
+                if (g_bCampaignUiFixes and not(TheCampaign.Flags bitand CAMP_TACTICAL_EDIT) and
+                    FalconLocalSession and FalconLocalSession->GetTeam() == gSelectedTeam)
+                    new_package->SetOwner(FalconLocalSession->GetCountry());
+                else
+                    new_package->SetOwner(gSelectedTeam);
+            }
         }
     }
 }
@@ -1928,13 +1965,16 @@ void SetPackageTimes(Package new_package, CampaignTime takeoffTime,
 
         if (w and not flight->Moving())
         {
+            extern bool g_bCampaignUiFixes;
+            delta = 0;
             if (takeoffTime)
+            {
                 delta = takeoffTime - w->GetWPDepartureTime();
-
-            if (count)
-                delta += MissionData[flight->GetUnitMission()].separation *
-                         CampaignSeconds;
-            else if (targetTime)
+                if (count)
+                    delta += MissionData[flight->GetUnitMission()].separation *
+                             CampaignSeconds;
+            }
+            else if (targetTime and (g_bCampaignUiFixes or not count))
             {
                 while (w and not(w->GetWPFlags() bitand WPF_TARGET))
                     w = w->GetNextWP();
@@ -1944,6 +1984,11 @@ void SetPackageTimes(Package new_package, CampaignTime takeoffTime,
                              MissionData[flight->GetUnitMission()].separation *
                                  CampaignSeconds) -
                             w->GetWPArrivalTime();
+            }
+            else if (not g_bCampaignUiFixes and count)
+            {
+                delta += MissionData[flight->GetUnitMission()].separation *
+                         CampaignSeconds;
             }
 
             if (delta)

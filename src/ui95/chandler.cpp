@@ -30,6 +30,7 @@ extern bool g_bHiResUI;
 extern int g_nUiWidth, g_nUiHeight;
 extern float g_fUiScale;
 volatile bool g_bUiTestLButtonHeld = false; // set only by the -uitest harness's "hold"
+BOOL (*g_pCampaignHotKeyHook)(unsigned char, unsigned char, unsigned char) = NULL;
 
 // Artscout - 2026: the menu window is UiWidth x UiHeight; the ui95 surface is that divided by
 // UiScale, never smaller than the stock layout, and the present stretches it back over the window.
@@ -3234,14 +3235,26 @@ long C_Handler::EventHandler(HWND hwnd, UINT message, WPARAM wParam,
 
         Ascii = AsciiChar(Key, ShiftStates);
 
-        // Handle Hot Keys bitand Keyboard input
-        if (CurWindow_)
         {
-            if (not CurWindow_->CheckKeyboard(Key, Ascii, ShiftStates, Repeat))
-                CheckHotKeys(Key, Ascii, ShiftStates, Repeat);
+            BOOL keyHandled = FALSE;
+            // Handle Hot Keys bitand Keyboard input
+            if (CurWindow_)
+            {
+                if (CurWindow_->CheckKeyboard(Key, Ascii, ShiftStates, Repeat))
+                    keyHandled = TRUE;
+                else
+                    keyHandled = CheckHotKeys(Key, Ascii, ShiftStates, Repeat);
+            }
+            else
+                keyHandled = CheckHotKeys(Key, Ascii, ShiftStates, Repeat);
+
+            if (not keyHandled and not Repeat)
+            {
+                extern BOOL (*g_pCampaignHotKeyHook)(unsigned char, unsigned char, unsigned char);
+                if (g_pCampaignHotKeyHook)
+                    g_pCampaignHotKeyHook(Key, Ascii, ShiftStates);
+            }
         }
-        else
-            CheckHotKeys(Key, Ascii, ShiftStates, Repeat);
 
         retval = 0;
 

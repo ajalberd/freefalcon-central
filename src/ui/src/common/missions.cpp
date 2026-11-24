@@ -432,18 +432,53 @@ BOOL JoinFlightFromATO(Flight flight)
     if (flight->GetTeam() not_eq FalconLocalSession->GetTeam())
         return (FALSE);
 
+    {
+        extern bool g_bCampaignUiFixes;
+        if (g_bCampaignUiFixes and
+            TheCampaign.NumberOfValidTypes not_eq CAMP_FLY_ANY_AIRCRAFT)
+        {
+            Unit sq = flight->GetUnitSquadron();
+            if (not sq or not TheCampaign.IsValidAircraftType(sq))
+                return (FALSE);
+        }
+    }
+
     if (not(gCommsMgr and gCommsMgr->Online()) and
         GetFlightStatusID(flight) >= _MIS_EGRESS)
-        return (FALSE);
-
-    if (not FindMissionItem(flight)) // also selects the mission in the list
         return (FALSE);
 
     squadron = flight->GetUnitSquadron();
 
     if (squadron and squadron->IsSquadron() and
         squadron->Id() not_eq FalconLocalSession->GetPlayerSquadronID())
+    {
         FalconLocalSession->SetPlayerSquadron((Squadron)squadron);
+        TheCampaign.PlayerSquadronID = squadron->Id();
+
+        // Rebuild GPS mission tree for the newly joined squadron so FindMissionItem
+        // can locate and select this flight immediately.
+        if (gGps and gGps->MisTree_)
+        {
+            UI_Refresher *u = (UI_Refresher *)gGps->GetFirst();
+            while (u)
+            {
+                if (u->Mission_)
+                    u->RemoveMission();
+                CampEntity ent = (CampEntity)vuDatabase->Find(u->GetID());
+                if (ent and ent->IsFlight() and not ent->IsDead())
+                    u->AddMission(ent);
+                u = (UI_Refresher *)gGps->GetNext();
+            }
+            gGps->MisTree_->ReorderBranch(gGps->MisTree_->GetRoot());
+            gGps->MisTree_->RecalcSize();
+            if (gGps->MisTree_->GetParent())
+                gGps->MisTree_->GetParent()->RefreshClient(
+                    gGps->MisTree_->GetClient());
+        }
+    }
+
+    if (not FindMissionItem(flight)) // also selects the mission in the list
+        return (FALSE);
 
     if (FalconLocalSession->GetPlayerFlight() not_eq flight or
         FalconLocalSession->GetPilotSlot() == 255)
@@ -452,6 +487,11 @@ BOOL JoinFlightFromATO(Flight flight)
                       0, 1);
 
     gCurrentFlightID = flight->Id();
+    if (gMapMgr)
+    {
+        gMapMgr->SetCurrentWaypointList(flight->Id());
+        gMapMgr->DrawMap();
+    }
     UpdateMissionWindow(CB_MISSION_SCREEN);
     return (TRUE);
 }

@@ -3047,11 +3047,147 @@ static void StampRailLines(BYTE *overlay, long w, long h)
     }
 }
 
+// Live battle hotspots & offensive push arrows toggle (MID_CAMP_BATTLES)
+bool g_bCampBattleOverlay = false;
+
+static void StampBattleOverlay(BYTE *overlay, long w, long h)
+{
+    if (not overlay or w < 1 or h < 1 or not AllRealList)
+        return;
+
+    // 1. Active ground combat hotspots: discs + halo at every engaged/in-combat battalion.
+    {
+        VuListIterator it(AllRealList);
+        for (Unit u = (Unit)it.GetFirst(); u; u = (Unit)it.GetNext())
+        {
+            if (not u->IsBattalion() or u->IsDead())
+                continue;
+            if (not u->Engaged() and not u->Combat())
+                continue;
+
+            GridIndex gx, gy;
+            u->GetLocation(&gx, &gy);
+            long px, py;
+            CampGridToOverlay(w, h, gx, gy, &px, &py);
+            StampOverlayDisc(overlay, w, h, px, py, 14, 4);
+            StampOverlayDisc(overlay, w, h, px, py, 8, CAMP_TINT_MAX);
+        }
+    }
+
+    // 2. Team offensive push arrows: shaft + chevron from frontline attackers toward actionObjective.
+    for (int t = 1; t < NUM_TEAMS; t++)
+    {
+        if (not TeamInfo[t])
+            continue;
+        TeamGndActionType *ga = TeamInfo[t]->GetGroundAction();
+        if (not ga)
+            continue;
+        if (ga->actionType not_eq GACTION_OFFENSIVE and
+            ga->actionType not_eq GACTION_MINOROFFENSIVE)
+            continue;
+
+        Objective tgt = (Objective)vuDatabase->Find(ga->actionObjective);
+        if (not tgt or not tgt->IsObjective())
+            continue;
+
+        GridIndex tgx, tgy;
+        tgt->GetLocation(&tgx, &tgy);
+        long tpx, tpy;
+        CampGridToOverlay(w, h, tgx, tgy, &tpx, &tpy);
+
+        // Find up to 6 nearest attacking/engaged friendly battalions to compute staging centroid.
+        struct NearBn { long dist2; long px; long py; };
+        NearBn best[6];
+        int nBest = 0;
+
+        VuListIterator it(AllRealList);
+        for (Unit u = (Unit)it.GetFirst(); u; u = (Unit)it.GetNext())
+        {
+            if (not u->IsBattalion() or u->IsDead() or u->GetTeam() not_eq t)
+                continue;
+            const int ord = u->GetUnitOrders();
+            const bool pushing = (ord == GORD_CAPTURE or ord == GORD_SECURE or
+                                  ord == GORD_ASSAULT or ord == GORD_AIRBORNE or
+                                  u->Engaged());
+            if (not pushing)
+                continue;
+
+            GridIndex ugx, ugy;
+            u->GetLocation(&ugx, &ugy);
+            long upx, upy;
+            CampGridToOverlay(w, h, ugx, ugy, &upx, &upy);
+            const long ddx = upx - tpx, ddy = upy - tpy;
+            const long d2 = ddx * ddx + ddy * ddy;
+            if (d2 < 64) // already sitting on the objective
+                continue;
+
+            int slot = nBest;
+            if (nBest < 6)
+                nBest++;
+            else
+            {
+                int worst = 0;
+                for (int k = 1; k < 6; k++)
+                    if (best[k].dist2 > best[worst].dist2)
+                        worst = k;
+                if (d2 >= best[worst].dist2)
+                    continue;
+                slot = worst;
+            }
+            best[slot].dist2 = d2;
+            best[slot].px = upx;
+            best[slot].py = upy;
+        }
+
+        if (nBest < 1)
+            continue;
+
+        long sx = 0, sy = 0;
+        for (int k = 0; k < nBest; k++)
+        {
+            sx += best[k].px;
+            sy += best[k].py;
+        }
+        sx /= nBest;
+        sy /= nBest;
+
+        const float dx = static_cast<float>(tpx - sx);
+        const float dy = static_cast<float>(tpy - sy);
+        const float len = sqrtf(dx * dx + dy * dy);
+        if (len < 16.0f)
+            continue;
+
+        const float ux = dx / len;
+        const float uy = dy / len;
+        // Stop arrow tip slightly short of target disc
+        const long tipX = tpx - static_cast<long>(ux * 10.0f);
+        const long tipY = tpy - static_cast<long>(uy * 10.0f);
+        const long shaftThick = (ga->actionType == GACTION_OFFENSIVE) ? 6 : 4;
+
+        StampOverlayLine(overlay, w, h, sx, sy, tipX, tipY, shaftThick,
+                         static_cast<BYTE>(CAMP_TINT_MAX - 1));
+
+        // Chevron arrowhead wings (±32 deg from reverse vector)
+        const float headLen = (ga->actionType == GACTION_OFFENSIVE) ? 22.0f : 16.0f;
+        const float cs = 0.848f, sn = 0.530f; // cos(32°), sin(32°)
+        const float rvx = -ux, rvy = -uy;
+        const long w1x = tipX + static_cast<long>((rvx * cs - rvy * sn) * headLen);
+        const long w1y = tipY + static_cast<long>((rvx * sn + rvy * cs) * headLen);
+        const long w2x = tipX + static_cast<long>((rvx * cs + rvy * sn) * headLen);
+        const long w2y = tipY + static_cast<long>((-rvx * sn + rvy * cs) * headLen);
+
+        StampOverlayLine(overlay, w, h, tipX, tipY, w1x, w1y, shaftThick, CAMP_TINT_MAX);
+        StampOverlayLine(overlay, w, h, tipX, tipY, w2x, w2y, shaftThick, CAMP_TINT_MAX);
+        StampOverlayDisc(overlay, w, h, tpx, tpy, 10, CAMP_TINT_MAX);
+    }
+}
+
 void C_Map::ShowCampaignOverlay(long which)
 {
     F4CSECTIONHANDLE *Leave;
     extern bool g_bCampFlotLine;
     extern bool g_bLogCampMenu;
+    extern bool g_bCampaignUiFixes;
 
     if (not Map_)
         return;
@@ -3069,8 +3205,9 @@ void C_Map::ShowCampaignOverlay(long which)
     const bool flot = g_bCampFlotLine and FLOTList and AllObjList;
     extern bool g_bCampRailLines;
     const bool rail = g_bCampRailLines and AllObjList;
+    const bool battle = g_bCampaignUiFixes and g_bCampBattleOverlay and AllRealList;
 
-    if (which == CAMP_OVERLAY_OFF and not flot and not rail)
+    if (which == CAMP_OVERLAY_OFF and not flot and not rail and not battle)
     {
         Map_->NoOverlay();
         // Artscout - 2026: the overlay is stamped one byte per base-map pixel; the detail
@@ -3094,8 +3231,11 @@ void C_Map::ShowCampaignOverlay(long which)
     switch (which)
     {
     case CAMP_OVERLAY_OFF:
-        // FLOT only. Its own hue, since no layer is claiming one.
-        Map_->PreparePalette(RGB(245, 245, 245));
+        // Standalone toggle hue: bright orange-red when battles/pushes are active, crisp white for FLOT/rail only.
+        if (battle and not flot and not rail)
+            Map_->PreparePalette(RGB(255, 88, 32));
+        else
+            Map_->PreparePalette(RGB(245, 245, 245));
         break;
 
     case CAMP_OVERLAY_POWER:
@@ -3569,6 +3709,9 @@ void C_Map::ShowCampaignOverlay(long which)
         StampFlotLine(overlay, w, h);
     }
 
+    if (battle)
+        StampBattleOverlay(overlay, w, h);
+
     Map_->UseOverlay();
     // Artscout - 2026: the overlay is stamped one byte per base-map pixel; the detail
     // stand-in carries its own copy sampled from it, so tell the detail layer that copy
@@ -3608,13 +3751,43 @@ void C_Map::ShowThreatType(long mask)
                 }
         }
 
+    extern bool g_bCampaignUiFixes;
+    extern bool g_bCampFlotLine;
+    extern bool g_bCampRailLines;
+    const Team playerTeam =
+        FalconLocalSession ? FalconLocalSession->GetTeam() : 0;
+
+    auto isHostileTeam = [&](short teamIdx) -> bool {
+        if (not g_bCampaignUiFixes or not FalconLocalSession or
+            (TheCampaign.Flags bitand CAMP_TACTICAL_EDIT))
+            return true;
+        return GetRoE(playerTeam, static_cast<Team>(teamIdx), ROE_AIR_FIRE) ==
+               ROE_ALLOWED;
+    };
+
+    auto restampPersistentLines = [&]() {
+        if (not g_bCampaignUiFixes)
+            return;
+        BYTE *ov = Map_->GetOverlay();
+        const long ow = Map_->GetW();
+        const long oh = Map_->GetH();
+        if (not ov or ow < 1 or oh < 1)
+            return;
+        if (g_bCampRailLines and AllObjList)
+            StampRailLines(ov, ow, oh);
+        if (g_bCampFlotLine and FLOTList and AllObjList)
+            StampFlotLine(ov, ow, oh);
+        if (g_bCampBattleOverlay and AllRealList)
+            StampBattleOverlay(ov, ow, oh);
+    };
+
     if (ThreatMask_ bitand _THR_SAM_LOW)
     {
         Map_->PreparePalette(0x0000ff);
         Map_->ClearOverlay();
 
         for (i = 0; i < _MAX_TEAMS_; i++)
-            if (Team_[i].Threats)
+            if (Team_[i].Threats and isHostileTeam(i))
             {
                 if (Team_[i].Threats->Flags[_THREAT_SAM_LOW_])
                 {
@@ -3624,6 +3797,7 @@ void C_Map::ShowThreatType(long mask)
                 }
             }
 
+        restampPersistentLines();
         Map_->UseOverlay();
     }
     else if (ThreatMask_ bitand _THR_SAM_HIGH)
@@ -3632,7 +3806,7 @@ void C_Map::ShowThreatType(long mask)
         Map_->ClearOverlay();
 
         for (i = 0; i < _MAX_TEAMS_; i++)
-            if (Team_[i].Threats)
+            if (Team_[i].Threats and isHostileTeam(i))
             {
                 if (Team_[i].Threats->Flags[_THREAT_SAM_HIGH_])
                 {
@@ -3642,6 +3816,7 @@ void C_Map::ShowThreatType(long mask)
                 }
             }
 
+        restampPersistentLines();
         Map_->UseOverlay();
     }
     else if (ThreatMask_ bitand _THR_RADAR_LOW)
@@ -3650,7 +3825,7 @@ void C_Map::ShowThreatType(long mask)
         Map_->ClearOverlay();
 
         for (i = 0; i < _MAX_TEAMS_; i++)
-            if (Team_[i].Threats)
+            if (Team_[i].Threats and isHostileTeam(i))
             {
                 if (Team_[i].Threats->Flags[_THREAT_RADAR_LOW_])
                 {
@@ -3660,6 +3835,7 @@ void C_Map::ShowThreatType(long mask)
                 }
             }
 
+        restampPersistentLines();
         Map_->UseOverlay();
     }
     else if (ThreatMask_ bitand _THR_RADAR_HIGH)
@@ -3668,7 +3844,7 @@ void C_Map::ShowThreatType(long mask)
         Map_->ClearOverlay();
 
         for (i = 0; i < _MAX_TEAMS_; i++)
-            if (Team_[i].Threats)
+            if (Team_[i].Threats and isHostileTeam(i))
             {
                 if (Team_[i].Threats->Flags[_THREAT_RADAR_HIGH_])
                 {
@@ -3678,6 +3854,7 @@ void C_Map::ShowThreatType(long mask)
                 }
             }
 
+        restampPersistentLines();
         Map_->UseOverlay();
     }
 
@@ -3705,8 +3882,20 @@ void C_Map::HideThreatType(long mask)
     short i, j;
     long offflag;
     F4CSECTIONHANDLE *Leave;
+    extern bool g_bCampaignUiFixes;
 
-    offflag = (1 << FindTypeIndex(mask, THR_TypeList, _MAP_NUM_THREAT_TYPES_));
+    if (g_bCampaignUiFixes)
+    {
+        offflag = 0;
+        for (j = 0; j < _MAP_NUM_THREAT_TYPES_; j++)
+            if (mask bitand THR_TypeList[j])
+                offflag or_eq (1 << j);
+    }
+    else
+    {
+        offflag =
+            (1 << FindTypeIndex(mask, THR_TypeList, _MAP_NUM_THREAT_TYPES_));
+    }
 
     Leave = UI_Enter(DrawWindow_);
 
@@ -3723,6 +3912,19 @@ void C_Map::HideThreatType(long mask)
         }
 
     ThreatMask_ and_eq compl offflag;
+
+    if (g_bCampaignUiFixes)
+    {
+        extern bool g_bCampFlotLine;
+        extern bool g_bCampRailLines;
+        if (CampOverlay_ not_eq CAMP_OVERLAY_OFF or g_bCampFlotLine or
+            g_bCampRailLines or g_bCampBattleOverlay)
+        {
+            UI_Leave(Leave);
+            ShowCampaignOverlay(CampOverlay_);
+            return;
+        }
+    }
 
     Map_->NoOverlay();
 #if 0
@@ -3995,6 +4197,17 @@ void C_Map::SetMapCenter(long x, long y)
     CalculateDrawingParams();
 }
 
+void C_Map::CenterOnGrid(short gx, short gy)
+{
+    if (not Map_)
+        return;
+
+    long px = 0, py = 0;
+    CampGridToOverlay(Map_->GetW(), Map_->GetH(), gx, gy, &px, &py);
+    SetMapCenter(px, py);
+    DrawMap();
+}
+
 void C_Map::MoveCenter(long x, long y)
 {
     float distance;
@@ -4057,6 +4270,12 @@ void C_Map::TurnOnBoundaries()
 
 void C_Map::TurnOnArrows()
 {
+    extern bool g_bCampaignUiFixes;
+    if (g_bCampaignUiFixes)
+    {
+        g_bCampBattleOverlay = true;
+        ShowCampaignOverlay(CampOverlay_);
+    }
 }
 
 void C_Map::TurnOffNames()
@@ -4088,6 +4307,12 @@ void C_Map::TurnOffBoundaries()
 
 void C_Map::TurnOffArrows()
 {
+    extern bool g_bCampaignUiFixes;
+    if (g_bCampaignUiFixes)
+    {
+        g_bCampBattleOverlay = false;
+        ShowCampaignOverlay(CampOverlay_);
+    }
 }
 
 void C_Map::SetObjCallbacks(long type, void (*cb)(long, short, C_Base *))

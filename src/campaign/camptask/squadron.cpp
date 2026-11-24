@@ -505,6 +505,38 @@ int SquadronClass::MoveUnit(CampaignTime time)
 
     //TJL 11/02/03 End Scramble
 
+    // NavalFixes: sync carrier-based squadrons and enforce sunk-carrier rebase/recall
+    // BEFORE the SimLibElapsedTime < 9h relocation gate (which otherwise blocks carrier
+    // handling for the first 9 hours and in headless campsim).
+    {
+        extern bool g_bNavalFixes;
+        extern int gNavalFixDiag[8][8];
+        if (g_bNavalFixes)
+        {
+            ab = FindEntity(airbase_id);
+            if (ab and ab->IsTaskForce())
+            {
+                Unit cv = (Unit)ab;
+                if (not cv->IsDead() and cv->GetNumVehicles(0) > 0 and
+                    GetRoE(cv->GetTeam(), GetTeam(), ROE_AIR_USE_BASES))
+                {
+                    GetLocation(&x, &y);
+                    cv->GetLocation(&nx, &ny);
+                    if (nx not_eq x or ny not_eq y)
+                    {
+                        SetLocation(nx, ny);
+                        gNavalFixDiag[GetTeam() % 8][1]++;
+                    }
+                    return 1;
+                }
+                // Carrier hull sunk or hostile: clear carrier base and bypass the 9h gate to rebase/recall now
+                SetUnitAirbase(FalconNullId);
+                ab = NULL;
+                goto carrier_lost_rebase;
+            }
+        }
+    }
+
     //--------------------------------------------------------------------------------
     // OW AB Relocation fix
     if (g_bEnableABRelocation)
@@ -514,6 +546,7 @@ int SquadronClass::MoveUnit(CampaignTime time)
     }
 
     ab = FindEntity(airbase_id);
+carrier_lost_rebase:
     CampEntity ab_old; // A.S. new variable
 
     if (g_bHelosReloc)

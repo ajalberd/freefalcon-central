@@ -235,6 +235,17 @@ inline void RealWeather::DrawStratus(Tpoint *position, int txtIndex)
     Quad[3].pos.x = -stratusRadius, Quad[3].pos.y = -stratusRadius,
     Quad[3].pos.z = 0;
 
+    // Artscout - 2026: when underneath the stratus deck (viewerZ > position->z in Z-down),
+    // flip quad winding so backface culling never hides the overcast ceiling from below.
+    {
+        extern bool g_bWeatherSmoothFix;
+        if (g_bWeatherSmoothFix and viewerZ > position->z)
+        {
+            D3DDYNVERTEX t0 = Quad[0]; Quad[0] = Quad[3]; Quad[3] = t0;
+            D3DDYNVERTEX t1 = Quad[1]; Quad[1] = Quad[2]; Quad[2] = t1;
+        }
+    }
+
     // Draw the Square
     if (realWeather->weatherCondition < FAIR or
         ((realWeather->weatherCondition == FAIR) and (ShadingFactor < 5)))
@@ -291,6 +302,17 @@ inline void RealWeather::DrawStratus2(Tpoint *position, int txtIndex)
     Quad[3].pos.x = -stratusRadius, Quad[3].pos.y = -stratusRadius,
     Quad[3].pos.z = 0;
 
+    // Artscout - 2026: when underneath the stratus deck (viewerZ > position->z in Z-down),
+    // flip quad winding so backface culling never hides the overcast ceiling from below.
+    {
+        extern bool g_bWeatherSmoothFix;
+        if (g_bWeatherSmoothFix and viewerZ > position->z)
+        {
+            D3DDYNVERTEX t0 = Quad[0]; Quad[0] = Quad[3]; Quad[3] = t0;
+            D3DDYNVERTEX t1 = Quad[1]; Quad[1] = Quad[2]; Quad[2] = t1;
+        }
+    }
+
     // Draw the Cloud
     TheDXEngine.DX2D_AddQuad(LAYER_STRATUS2, 0, (D3DXVECTOR3 *)position, Quad,
                              stratusRadius, CirrusCumTextures.TexHandle());
@@ -302,8 +324,16 @@ inline void RealWeather::DrawCumulus(Tpoint *position, int txtIndex,
 {
     // Artscout - 2026 (FRONTS): with fronts, a Sunny sky can hold the cumulus
     // of a front coming in; the caller decides per cell.
-    if (frontMap.active ? weatherCondition > FAIR : weatherCondition not_eq FAIR)
-        return;
+    // With WeatherSmoothFix, also allow in-overcast puffs when InsideOvercast()
+    // so flying through the stratus slab has volumetric cloud puffs.
+    {
+        extern bool g_bWeatherSmoothFix;
+        if (not(g_bWeatherSmoothFix and weatherCondition > FAIR and InsideOvercast()))
+        {
+            if (frontMap.active ? weatherCondition > FAIR : weatherCondition not_eq FAIR)
+                return;
+        }
+    }
 
     float minFog = 0.2f;
 
@@ -672,11 +702,25 @@ void RealWeather::RefreshWeather(RenderOTW *Renderer)
     // simulate clouds tickness
     if (InsideOvercast())
     {
-        // get how much is into the clouds layer
-        float DeltaCx = fabs(-viewerZ + stratusZ) / StratusHalf;
-        // check if near layer lmits, and update fog...
-        //LinearFogUsed = 20.0f + 1000.0f * LinearFogUsed;
-        LinearFogUsed = 50.0f + 200.0f * (LinearFogDelta + DeltaCx);
+        // get how much is into the clouds layer (0 at center, 1 at top/bottom edge)
+        float DeltaCx = fabs(-viewerZ + stratusZ) / max(StratusHalf, 1.0f);
+        DeltaCx = min(max(DeltaCx, 0.0f), 1.0f);
+        extern bool g_bWeatherSmoothFix;
+        if (g_bWeatherSmoothFix)
+        {
+            // Smoothly thicken from LinearFogLimit at the deck edge (DeltaCx = 1.0)
+            // down to dense soup (~250 ft) in the core (DeltaCx <= 0.45), instead of
+            // snapping from 40,000 ft to 430 ft in 1 foot of altitude.
+            float edge = (DeltaCx - 0.45f) / 0.55f;
+            edge = min(max(edge, 0.0f), 1.0f);
+            float smooth = edge * edge * (3.0f - 2.0f * edge);
+            float coreFog = 180.0f + 160.0f * LinearFogDelta;
+            LinearFogUsed = coreFog + (LinearFogLimit - coreFog) * (smooth * smooth);
+        }
+        else
+        {
+            LinearFogUsed = 50.0f + 200.0f * (LinearFogDelta + DeltaCx);
+        }
     }
     else
         LinearFogUsed = LinearFogLimit, LinearFogDelta = 0.9f;
@@ -838,6 +882,37 @@ std::vector<float> s_csClear;
 std::vector<unsigned char> s_csRgba;
 DWORD s_csLogMS = 0;
 
+struct CsRetiredMask
+{
+    ID3D11ShaderResourceView *srv;
+    int framesLeft;
+};
+std::vector<CsRetiredMask> s_csRetired;
+
+void CsTickRetiredMasks(bool flushAll)
+{
+    if (not g_pRenderer)
+    {
+        s_csRetired.clear();
+        return;
+    }
+    for (size_t i = 0; i < s_csRetired.size();)
+    {
+        s_csRetired[i].framesLeft--;
+        if (flushAll or s_csRetired[i].framesLeft <= 0)
+        {
+            if (s_csRetired[i].srv)
+                g_pRenderer->DestroyTexture(s_csRetired[i].srv);
+            s_csRetired[i] = s_csRetired.back();
+            s_csRetired.pop_back();
+        }
+        else
+        {
+            ++i;
+        }
+    }
+}
+
 unsigned CsHash(unsigned h, const void *data, size_t n)
 {
     const unsigned char *b = (const unsigned char *)data;
@@ -862,6 +937,9 @@ void RealWeather::UpdateCloudShadow()
 
     if (not g_pRenderer)
         return;
+
+    extern bool g_bWeatherSmoothFix;
+    CsTickRetiredMasks(false);
 
     // The puffs UpdateDrawables will draw this frame, weather-local.
     s_csPuffs.clear();
@@ -913,7 +991,8 @@ void RealWeather::UpdateCloudShadow()
     sig = CsHash(sig, &s_csPuffs[0], s_csPuffs.size() * sizeof(CsPuff));
 
     const bool layoutChanged = (layout != s_csLayoutSig);
-    const bool due = (SimLibElapsedTime - s_csBuiltMS) >= CS_REBUILD_MS;
+    const DWORD rebuildMs = g_bWeatherSmoothFix ? 10000u : CS_REBUILD_MS;
+    const bool due = (SimLibElapsedTime - s_csBuiltMS) >= rebuildMs;
 
     if (not s_cs.mask or layoutChanged or (sig != s_csSig and due))
     {
@@ -969,7 +1048,12 @@ void RealWeather::UpdateCloudShadow()
         if (mask)
         {
             if (s_cs.mask)
-                g_pRenderer->DestroyTexture(s_cs.mask);
+            {
+                if (g_bWeatherSmoothFix)
+                    s_csRetired.push_back({s_cs.mask, 6});
+                else
+                    g_pRenderer->DestroyTexture(s_cs.mask);
+            }
 
             s_cs.mask = mask;
             s_csSig = sig;
@@ -1382,9 +1466,13 @@ void RealWeather::UpdateDrawables()
             stratusPos.z = Stratus1Z;
 
             // RV - I-Hawk - Removed the lower stratus drawing
-            // FRB - Daytime only
-            if (TimeOfDayGeneral() == TOD_DAY)
-                DrawStratus(&stratusPos, sTxtIndex);
+            // FRB - Daytime only (WeatherSmoothFix also draws overcast at dusk/dawn/night)
+            {
+                extern bool g_bWeatherSmoothFix;
+                if (TimeOfDayGeneral() == TOD_DAY or
+                    (g_bWeatherSmoothFix and weatherCondition > FAIR))
+                    DrawStratus(&stratusPos, sTxtIndex);
+            }
 
             stratusPos.z = stratus2Z;
             DrawStratus2(&stratusPos, sTxtIndex);
@@ -1532,7 +1620,34 @@ void RealWeather::OnLocalCondition(int condition)
 
 void RealWeather::SampleLocal()
 {
-    float sev = frontMap.Severity(viewerX, viewerY, TheCampaign.CurrentTime);
+    extern bool g_bWeatherSmoothFix;
+    float rawSev = frontMap.Severity(viewerX, viewerY, TheCampaign.CurrentTime);
+    float sev = rawSev;
+
+    if (g_bWeatherSmoothFix)
+    {
+        // Smoothly slew localSeverity over real time (~0.12 severity/sec, ~8s per band)
+        // so neither flying across a front edge nor flicking an external camera to a distant
+        // unit snaps the sky from Fair to Inclement in 1 millisecond.
+        static ULONGLONG s_lastSampleMs = 0;
+        const ULONGLONG nowMs = GetTickCount64();
+        if (s_lastSampleMs == 0 or localSeverity < 0.5f or (nowMs - s_lastSampleMs) > 5000ULL)
+        {
+            sev = rawSev;
+        }
+        else
+        {
+            const float dt = (float)(nowMs - s_lastSampleMs) * 0.001f;
+            const float maxStep = 0.12f * dt;
+            const float diff = rawSev - localSeverity;
+            if (fabs(diff) > maxStep)
+                sev = localSeverity + (diff > 0.0f ? maxStep : -maxStep);
+            else
+                sev = rawSev;
+        }
+        s_lastSampleMs = nowMs;
+    }
+
     localSeverity = sev;
 
     // Change condition only once clearly past the boundary between two, so
@@ -1543,8 +1658,9 @@ void RealWeather::SampleLocal()
     if (target not_eq cond)
     {
         float edge = (float)min(target, cond) + 0.5f;
+        const float hyst = g_bWeatherSmoothFix ? 0.14f : 0.08f;
 
-        if (fabs(sev - edge) > 0.08f or abs(target - cond) > 1)
+        if (fabs(sev - edge) > hyst or (not g_bWeatherSmoothFix and abs(target - cond) > 1))
             cond = target;
     }
 
@@ -1583,7 +1699,9 @@ void RealWeather::SampleLocal()
         ShadingFactor = 5.f + 5.f * f;
         // Deck lowers from 15,000 ft to 8,000 ft into the front.
         stratusZ = -(15000.f - 7000.f * f);
-        overcastFade = min(max((sev - 2.5f) / 0.35f, 0.3f), 1.f);
+        overcastFade = g_bWeatherSmoothFix
+                           ? min(max((sev - 2.5f) / 0.55f, 0.0f), 1.f)
+                           : min(max((sev - 2.5f) / 0.35f, 0.3f), 1.f);
         break;
     }
 

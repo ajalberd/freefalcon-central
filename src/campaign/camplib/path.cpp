@@ -452,7 +452,12 @@ float GetMovementCost(GridIndex x, GridIndex y, MoveType move, int flags,
 
         if (cost > MAX_COST)
         {
-            o = FindNearestObjective(x, y, NULL);
+            extern bool g_bNavalFixes;
+            // Stock FindNearestObjective(x, y, NULL) searched 20 km (MAX_GROUND_SEARCH), making
+            // every dry-land cell within 20 km of a Port cost=1.0 for Naval A* so ships routed
+            // overland across coastal peninsulas and got stuck. Restrict port dock entry to 1 km.
+            o = g_bNavalFixes ? FindNearestObjective(x, y, NULL, 1)
+                              : FindNearestObjective(x, y, NULL);
 
             if (o and
                 (o->GetType() == TYPE_PORT or o->GetType() == TYPE_BEACH) and
@@ -867,6 +872,30 @@ costtype GetObjectiveMovementCost(Objective o, Objective t, int neighbor,
         if (flags bitand PATH_MARINE)
         {
             opt = o->GetNeighborCost(neighbor, Naval) * mult;
+
+            extern bool g_bNavalFixes;
+            if (g_bNavalFixes and opt < 250.0F)
+            {
+                const int oIsPort = (o->GetType() == TYPE_PORT);
+                const int nIsPort = (n->GetType() == TYPE_PORT);
+                if (oIsPort or nIsPort)
+                {
+                    int minStat = 100;
+                    if (oIsPort and o->GetObjectiveStatus() < minStat)
+                        minStat = o->GetObjectiveStatus();
+                    if (nIsPort and n->GetObjectiveStatus() < minStat)
+                        minStat = n->GetObjectiveStatus();
+
+                    if (minStat <= 0)
+                        opt = 255.0F; // destroyed port blocks sea supply
+                    else if (minStat < 100)
+                    {
+                        opt *= 1.0F + 3.0F * (float)(100 - minStat) * 0.01F;
+                        if (opt > 254.0F)
+                            opt = 254.0F;
+                    }
+                }
+            }
 
             if (opt < cost)
                 cost = opt;

@@ -629,7 +629,9 @@ static void ObjectPannerCB(long, short hittype, C_Base *control)
         if (Object.Pitch < Object.MinPitch)
             Object.Pitch = Object.MinPitch;
 
-        if (Object.Pitch < Object.MaxPitch)
+        extern bool g_bCampaignUiFixes;
+        if (g_bCampaignUiFixes ? (Object.Pitch > Object.MaxPitch)
+                               : (Object.Pitch < Object.MaxPitch))
             Object.Pitch = Object.MaxPitch;
     }
     else
