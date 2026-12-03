@@ -72,15 +72,49 @@ The dynamic campaign looked alive but its ground war was stuck. Measured with a 
   traced and switchable.
 
 Every fix is a config switch, so stock behaviour is one line away; the ground-AI fixes are on by default. Around them: package planning from a
-right-click, logistics overlays (power, supply, production, damage), a FLOT line, supply interdiction
-and damage-aware routing, naval stations and wrecks on the map, campaign music that follows the war.
-See [CAMPAIGN-SUPPLY-ENGINE.md](doc/campaign/CAMPAIGN-SUPPLY-ENGINE.md).
+right-click, logistics overlays (power, supply, production, damage, depots/army bases, active battles & pushes), a FLOT line, supply interdiction
+and damage-aware routing, naval fleet tactics and coastal logistics convoys, upgraded ATO target/TOT/preview/join, clickable news feed, campaign hotkeys, and campaign music that follows the war.
+See [SUPPLY-DESIGN.md](doc/campaign/SUPPLY-DESIGN.md) and [GROUND-MOVEMENT-COMPLETE-FOR-BMS.md](doc/campaign/GROUND-MOVEMENT-COMPLETE-FOR-BMS.md).
 
 ### campsim and the Campaign Lab
 `campsim` runs the **real campaign AI headless** — days of war in seconds, many seeds in parallel —
 with knobs for every switch and a timeline of every unit, objective and supply flow. The **Campaign
 Lab** (`tools/campsim/serve.py`) starts runs, overlays their charts and replays them on a map. Every
-campaign change above was measured in it before it shipped. See [tools/campsim/README.md](tools/campsim/README.md).
+campaign change above was measured in it before it shipped.
+
+**Where to find `campsim`:**
+- **Prebuilt binary (Windows x64):** Download `FreeFalcon-campsim.zip` from the [latest GitHub Release](https://github.com/ajalberd/freefalcon-central/releases/latest) — it includes `campsim.exe` plus the Campaign Lab GUI and batch scripts.
+- **Build from source:** Build the `campsim` target in `FreeFalcon.sln` (Release x64):
+  ```powershell
+  MSBuild.exe FreeFalcon.sln /t:campsim /p:Configuration=Release /p:Platform=x64 /m
+  ```
+  The binary builds to `src\Falcon4___x64_Release\Tools\campsim\campsim.exe`. All helper scripts, the web UI, and the replay viewer live in [`tools/campsim/`](tools/campsim/).
+
+**How to run & use it** (requires Python 3.8+ and a FreeFalcon 6 install, default `C:\FreeFalcon6`):
+1. **Campaign Lab (browser GUI & map replay):**
+   ```powershell
+   cd tools\campsim
+   python serve.py
+   ```
+   Open `http://localhost:8770/` to launch runs, overlay force/supply/objective charts across seeds, replay any war on an interactive map (`viewer.html`), or export animated WebP/GIF/WebM replays.
+2. **Parallel multi-seed batch runs (CLI):**
+   ```powershell
+   cd tools\campsim
+   python run_batch.py --days 10 --seeds 1 2 3 4 --jobs 4
+   python run_batch.py --days 10 --seeds 1 2 3 4 --tag no-factories --set usecfg=1 --set blow=factory:6:hold
+   ```
+3. **Other theaters (Israel, Taiwan, Korea 2012, etc.):**
+   ```powershell
+   python run_batch.py --theater list
+   python run_batch.py --theater israel_classic --save save1 --days 10 --set usecfg=1
+   ```
+4. **Direct `campsim.exe` invocation:**
+   ```powershell
+   campsim.exe C:\FreeFalcon6 save0 10 1 runs\myrun.jsonl 60 usecfg=1
+   ```
+   Arguments: `<game_dir> <save> <days> <seed> [timeline.jsonl] [frame_minutes] [knob=value ...]`.
+
+See [tools/campsim/README.md](tools/campsim/README.md) for the full list of knobs, timeline format, and theater options.
 
 ### Korea Escalation
 A JSGME campaign mod in which **China and Russia actually join the war**: staged forward, cloned to
@@ -89,7 +123,7 @@ and a war that ends only with Pyongyang *and* Wonsan. See
 [tools/campsim/KOREA-ESCALATION.md](tools/campsim/KOREA-ESCALATION.md).
 
 ### Railways — Korea Rail War
-*On the `rail-tracks` branch, shipped as the JSGME mod "Korea Rail War".*
+*Shipped on `main`, with the JSGME mod "Korea Rail War".*
 No Falcon theater ever had a railway. Korea now has one: **21 routes from OpenStreetMap**, fitted to the
 terrain — both Koreas' main lines, China's lines into Sinuiju and Manpo, Russia's into Tumangang —
 drawn on the campaign map and in 3D.
