@@ -12,6 +12,15 @@ if (args is ["--verify-base-patch"])
     return 0;
 }
 
+if (args is ["--check-update"])
+{
+    var update = await Release.CheckUpdateAsync(default);
+    Console.WriteLine(update == null
+        ? $"PASS  GitHub latest release checked (up to date for {Release.CurrentVersion})."
+        : $"PASS  GitHub latest release checked (newer {update.Tag} at {update.Url}).");
+    return 0;
+}
+
 if (args is ["--utilities",var toolGame])
 {
     var home=Directory.CreateTempSubdirectory("Central Tools ");
@@ -347,6 +356,24 @@ Reject(() => Release.Parse(json.Replace(asset, asset + "," + asset)), "Ambiguous
 Reject(() => Release.Parse(json.Replace("sha256:", "md5:")), "No usable digest");
 Reject(() => Release.Parse(json.Replace("-patch.zip", "-tool.zip")), "No patch");
 
+string updateUrl = "https://github.com/ajalberd/freefalcon-central/releases/tag/v0.10.0";
+string updateJson = $$"""{"tag_name":"v0.10.0","draft":false,"prerelease":false,"html_url":"{{updateUrl}}","assets":[{"name":"FreeFalcon-Central-Setup.exe"}]}""";
+Expect(Release.LatestEndpoint.EndsWith("/releases/latest", StringComparison.Ordinal), "Check GitHub latest release for launcher updates");
+var parsedUpdate = Release.ParseUpdate(updateJson, new Version(0, 9, 0));
+Expect(parsedUpdate != null && parsedUpdate.Tag == "v0.10.0" && parsedUpdate.Version == new Version(0, 10, 0) && parsedUpdate.Url == updateUrl,
+    "Detect newer stable launcher release");
+Expect(Release.ParseUpdate(updateJson.Replace("FreeFalcon-Central-Setup.exe", "FreeFalcon-Central-0.10.0-win-x64.zip"), new Version(0, 9, 0)) != null,
+    "Accept release with Windows launcher ZIP");
+Expect(Release.ParseUpdate(updateJson, new Version(0, 10, 0)) == null, "Ignore current version");
+Expect(Release.ParseUpdate(updateJson, new Version(1, 0, 0)) == null, "Ignore older release");
+Expect(Release.ParseUpdate(updateJson.Replace("\"draft\":false", "\"draft\":true"), new Version(0, 9, 0)) == null, "Ignore draft launcher release");
+Expect(Release.ParseUpdate(updateJson.Replace("\"prerelease\":false", "\"prerelease\":true"), new Version(0, 9, 0)) == null, "Ignore prerelease launcher release");
+Expect(Release.ParseUpdate(updateJson.Replace("v0.10.0", "campaign-overhaul-1"), new Version(0, 9, 0)) == null, "Ignore non-version release tag");
+Expect(Release.ParseUpdate(updateJson.Replace("v0.10.0", "v0.10.0-rc1"), new Version(0, 9, 0)) == null, "Ignore prerelease version suffix");
+Expect(Release.ParseUpdate(updateJson.Replace("FreeFalcon-Central-Setup.exe", "notes.txt"), new Version(0, 9, 0)) == null, "Ignore release without launcher asset");
+Reject(() => Release.ParseUpdate(updateJson.Replace(updateUrl, "https://example.com/v0.10.0"), new Version(0, 9, 0)), "Reject external update URL");
+Reject(() => Release.ParseUpdate(updateJson.Replace(updateUrl, "http://github.com/ajalberd/freefalcon-central/releases/tag/v0.10.0"), new Version(0, 9, 0)), "Reject non-HTTPS update URL");
+
 byte[] sample = [1, 2, 3];
 var fixture = new Release("test", "test.zip", sample.Length, Convert.ToHexString(SHA256.HashData(sample)));
 byte[] ReadPatch(byte[] data) => fixture.ReadVerifiedAsync(new MemoryStream(data), _ => { }, default).GetAwaiter().GetResult();
@@ -405,6 +432,32 @@ try
     var desktop = File.ReadAllLines(Path.Combine(folder, "config", "mods", "DesktopFit.cfg"));
     Expect(new[] { "set g_nUiWidth -1", "set g_nUiHeight -1", "set g_fUiScale 0", "set g_bSimFitWindow 1" }
         .All(desktop.Contains), "Install desktop sizing without a fixed resolution");
+    var userDesktop = Directory.CreateDirectory(Path.Combine(folder, "User Desktop")).FullName;
+    var publicDesktop = Directory.CreateDirectory(Path.Combine(folder, "Public Desktop")).FullName;
+    var shortcutGame = Directory.CreateDirectory(Path.Combine(folder, "FreeFalcon 6")).FullName;
+    var otherGame = Directory.CreateDirectory(Path.Combine(folder, "Other FF6")).FullName;
+    Reject(() => DesktopShortcut.Create(shortcutGame, false, userDesktop), "Require launcher executable before creating shortcut");
+    File.WriteAllText(Path.Combine(shortcutGame, Deployment.Launcher), "exe");
+    File.WriteAllText(Path.Combine(otherGame, Deployment.Launcher), "exe");
+    Expect(DesktopShortcut.Inspect(shortcutGame, userDesktop, publicDesktop).State == ShortcutState.Missing, "Detect missing desktop shortcut");
+    var createdLink = DesktopShortcut.Create(shortcutGame, false, userDesktop);
+    Expect(File.Exists(createdLink) && DesktopShortcut.Inspect(shortcutGame, userDesktop, publicDesktop).State == ShortcutState.Present,
+        "Create and verify desktop shortcut");
+    Expect(DesktopShortcut.Create(shortcutGame, false, userDesktop) == createdLink, "Creating an existing matching shortcut is idempotent");
+    var renamedLink = Path.Combine(userDesktop, "My FF6.lnk");
+    File.Move(createdLink, renamedLink);
+    Expect(DesktopShortcut.Inspect(shortcutGame, userDesktop, publicDesktop) is { State: ShortcutState.Present, Path: var found } &&
+        found.Equals(renamedLink, StringComparison.OrdinalIgnoreCase), "Detect renamed shortcut on user desktop");
+    var sharedLink = Path.Combine(publicDesktop, "Shared FF6.lnk");
+    File.Move(renamedLink, sharedLink);
+    Expect(DesktopShortcut.Inspect(shortcutGame, userDesktop, publicDesktop).State == ShortcutState.Present, "Detect shortcut on public desktop");
+    File.Delete(sharedLink);
+    DesktopShortcut.Create(otherGame, false, userDesktop);
+    Expect(DesktopShortcut.Inspect(shortcutGame, userDesktop, publicDesktop).State == ShortcutState.DifferentTarget, "Detect shortcut pointing to another folder");
+    try { DesktopShortcut.Create(shortcutGame, false, userDesktop); throw new Exception("Overwrote shortcut pointing elsewhere"); }
+    catch (IOException) { Expect(true, "Refuse to overwrite different desktop shortcut without approval"); }
+    DesktopShortcut.Create(shortcutGame, true, userDesktop);
+    Expect(DesktopShortcut.Inspect(shortcutGame, userDesktop, publicDesktop).State == ShortcutState.Present, "Update desktop shortcut when requested");
     string sandbox = @"Software\FreeFalcon-Setup-Tests-" + Guid.NewGuid().ToString("N");
     try
     {

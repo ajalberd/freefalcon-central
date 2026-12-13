@@ -9,7 +9,7 @@ with friends, follow a dynamic campaign, or explore the theater in the Campaign 
 
 ## Quick Start
 
-**[Download FreeFalcon-Central-Setup.exe](https://github.com/ajalberd/freefalcon-central/releases/download/v0.9.0/FreeFalcon-Central-Setup.exe)** · Windows x64 · [v0.9.0 release notes and checksums](https://github.com/ajalberd/freefalcon-central/releases/tag/v0.9.0)
+**[Download FreeFalcon-Central-Setup.exe](https://github.com/ajalberd/freefalcon-central/releases/download/v0.9.1/FreeFalcon-Central-Setup.exe)** · Windows x64 · [v0.9.1 release notes and checksums](https://github.com/ajalberd/freefalcon-central/releases/tag/v0.9.1)
 
 **For an online install, the EXE is the only GitHub download you need.** Skip all
 the ZIPs. Have your original FreeFalcon 6 media ready and allow **10 GiB** of free
@@ -28,7 +28,8 @@ space on a local drive. If you already use **FreeFalcon Central.exe**, follow th
    entry stays intact. If you cancel, open **FreeFalcon Central.exe** in the game
    folder and select **Finish setup**.
 4. Select **Play**, choose **Korea** and start the **first campaign** for China War.
-   Use **FreeFalcon Central.exe** in the game folder for subsequent launches.
+   Use the desktop shortcut or **FreeFalcon Central.exe** in the game folder for subsequent launches.
+   The launcher checks GitHub in the background for newer releases without blocking offline play.
 
 **Offline install only** · Download the
 [base patch ZIP](https://github.com/ajalberd/freefalcon-central/releases/download/campaign-overhaul-1/FFViper-campaign-overhaul-patch.zip)

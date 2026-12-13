@@ -202,7 +202,22 @@
       </Viewbox>
     </Grid>
 
-    <DockPanel x:Name="PreflightPanel" Grid.Column="1" Margin="28,22,28,22">
+    <Grid Grid.Column="1">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/>
+      </Grid.RowDefinitions>
+      <Border x:Name="UpdateBanner" Visibility="Collapsed" Margin="28,18,28,0" Padding="12,8"
+              Background="#221C14" BorderBrush="{StaticResource Gold}" BorderThickness="1" CornerRadius="6">
+        <DockPanel>
+          <Button DockPanel.Dock="Right" Content="×" Click="DismissUpdateClicked" Padding="8,2" Margin="4,0,0,0"
+                  Foreground="{StaticResource Muted}" AutomationProperties.Name="Dismiss update notice"/>
+          <Button x:Name="UpdateLink" DockPanel.Dock="Right" Content="View release" Click="OpenUpdateClicked"
+                  Foreground="{StaticResource Gold}" Padding="8,2"/>
+          <TextBlock x:Name="UpdateText" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="13"/>
+        </DockPanel>
+      </Border>
+    <DockPanel x:Name="PreflightPanel" Grid.Row="1" Margin="28,22,28,22">
       <DockPanel DockPanel.Dock="Top" Margin="0,0,0,15">
         <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center" ToolTip="Run checks is read-only. Install requests Windows approval for Falcon 4.1.">
           <TextBlock Style="{StaticResource Caption}" Text="FRESH INSTALL" Foreground="{StaticResource Gold}"/>
@@ -324,7 +339,8 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
           </Border>
-          <DockPanel Margin="0,20,0,2">
+          <CheckBox x:Name="CreateShortcut" Content="Create desktop shortcut" IsChecked="True" Margin="0,14,0,0"/>
+          <DockPanel Margin="0,18,0,2">
             <TextBlock DockPanel.Dock="Right" Style="{StaticResource Caption}" FontWeight="Normal" Text="REVIEW AFTER INSTALL"/>
             <TextBlock Style="{StaticResource Caption}" Text="OPTIONAL ADD-ONS"/>
           </DockPanel>
@@ -333,7 +349,7 @@
         </StackPanel>
       </ScrollViewer>
     </DockPanel>
-    <DockPanel Grid.Column="1" x:Name="PlayPanel" Margin="30,30" Visibility="Collapsed">
+    <DockPanel Grid.Row="1" x:Name="PlayPanel" Margin="30,30" Visibility="Collapsed">
       <StackPanel DockPanel.Dock="Top">
         <TextBlock Style="{StaticResource Caption}" Foreground="{StaticResource Gold}" Text="FREEFALCON  /  CENTRAL"/>
         <TextBlock Text="FreeFalcon 6" FontSize="34" FontWeight="SemiBold" Margin="0,9,0,4"/>
@@ -352,10 +368,14 @@
             <StackPanel>
               <TextBlock Style="{StaticResource Caption}" Text="GAME FOLDER"/>
               <TextBlock x:Name="InstalledPath" TextWrapping="Wrap" Margin="0,7,0,6"/>
-              <Button HorizontalAlignment="Left" Foreground="{StaticResource Gold}" Padding="0,4" Click="FolderClicked" Content="Open folder"/>
+              <WrapPanel>
+                <Button HorizontalAlignment="Left" Foreground="{StaticResource Gold}" Padding="0,4" Margin="0,0,18,0" Click="FolderClicked" Content="Open folder"/>
+                <Button x:Name="ShortcutButton" HorizontalAlignment="Left" Foreground="{StaticResource Gold}" Padding="0,4" Click="ShortcutClicked" Content="Create desktop shortcut" Visibility="Collapsed"/>
+              </WrapPanel>
               <Rectangle Fill="{StaticResource Rule}" Height="1" Margin="0,15"/>
               <TextBlock x:Name="FilesStatus" TextWrapping="Wrap"/>
               <TextBlock x:Name="RegistryStatus" TextWrapping="Wrap" Margin="0,9,0,0"/>
+              <TextBlock x:Name="ShortcutStatus" TextWrapping="Wrap" Margin="0,9,0,0" Foreground="{StaticResource Muted}"/>
             </StackPanel>
           </Border>
           <UniformGrid x:Name="GameTools" Columns="2" Margin="0,20,0,0" IsEnabled="False">
@@ -371,7 +391,7 @@
         </StackPanel>
       </ScrollViewer>
     </DockPanel>
-    <DockPanel Grid.Column="1" x:Name="ReportPanel" Margin="28,22" Visibility="Collapsed">
+    <DockPanel Grid.Row="1" x:Name="ReportPanel" Margin="28,22" Visibility="Collapsed">
       <TextBlock DockPanel.Dock="Top" FontSize="26" FontWeight="SemiBold" Text="Preflight report"/>
       <DockPanel DockPanel.Dock="Bottom" Margin="0,16,0,0">
         <Button x:Name="Copy" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Copy report" Click="CopyClicked"/>
@@ -382,5 +402,6 @@
       <TextBox x:Name="ReportText" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                VerticalContentAlignment="Top" Margin="0,16" Padding="13" FontFamily="Consolas" ToolTip="{x:Null}"/>
     </DockPanel>
+    </Grid>
   </Grid>
 </Window>

@@ -1,4 +1,4 @@
-# FreeFalcon Central 0.9.0 • Enhanced 3D cockpit
+# FreeFalcon Central 0.9.1 • Enhanced 3D cockpit
 
 This Windows x64 launcher includes an optional cockpit pack for the stock FF6 F-16CJ model in the campaign-overhaul-1 release. Keep a copy of this launcher while the pack is active. The pack includes a matching game executable and a texture builder. It uses your installed FreeFalcon assets.
 

@@ -11,8 +11,11 @@ namespace FreeFalcon.Setup;
 public partial class MainWindow : Window
 {
     private readonly ObservableCollection<Check> rows = [];
+    private readonly CancellationTokenSource updateChecks = new();
     private CancellationTokenSource? running;
     private Report? report;
+    private LauncherUpdate? availableUpdate;
+    private ShortcutInfo? shortcutInfo;
     private string? stageMessage;
     private bool staging, closeAfterCleanup;
 
@@ -33,6 +36,7 @@ public partial class MainWindow : Window
         Reset();
         Closing += (_, e) =>
         {
+            updateChecks.Cancel();
             if (staging)
             {
                 e.Cancel = closeAfterCleanup = true;
@@ -40,6 +44,8 @@ public partial class MainWindow : Window
             }
             else running?.Cancel();
         };
+        Closed += (_, _) => updateChecks.Dispose();
+        Loaded += async (_, _) => await CheckForUpdateAsync();
         string local = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
         if (File.Exists(Path.Combine(local, Deployment.Marker)))
             Loaded += async (_, _) => await OpenGame(local, false);
@@ -221,7 +227,7 @@ public partial class MainWindow : Window
         using var cancellation = new CancellationTokenSource();
         running = cancellation;
         staging = true;
-        Inputs.IsEnabled = ViewReport.IsEnabled = Choices.IsEnabled = false;
+        Inputs.IsEnabled = ViewReport.IsEnabled = Choices.IsEnabled = CreateShortcut.IsEnabled = false;
         Install.Visibility = Visibility.Collapsed;
         Run.Content = "Cancel";
         StageBar.Visibility = Visibility.Visible;
@@ -241,12 +247,19 @@ public partial class MainWindow : Window
                 var target = await Task.Run(() => Deployment.InstallAsync(current, progress.Report, cancellation.Token));
                 staging = false;
                 running = null;
+                string? shortcutWarning = null;
+                if (CreateShortcut.IsChecked == true)
+                {
+                    try { DesktopShortcut.Create(target, overwrite: false); }
+                    catch (Exception ex) { shortcutWarning = ex.Message; }
+                }
                 var selected = Choices.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => ((Extra)c.Tag).Name).ToArray();
                 var media = Path.GetDirectoryName(current.Source);
                 try { if (media != null) AddonsWindow.Remember(media); }
                 catch (IOException) { /* The user can still browse for media. */ }
                 catch (UnauthorizedAccessException) { }
                 await OpenGame(target, !closeAfterCleanup);
+                if (shortcutWarning != null && registered && !closeAfterCleanup) PlayStatus.Text = $"Ready to play. {shortcutWarning}";
                 if (registered && selected.Length > 0 && !closeAfterCleanup) ShowExtras(media, selected);
             }
             else
@@ -271,7 +284,7 @@ public partial class MainWindow : Window
             StageBar.Visibility = Visibility.Collapsed;
             StageBar.IsIndeterminate = false;
             Run.Content = "Run checks";
-            Inputs.IsEnabled = ViewReport.IsEnabled = Choices.IsEnabled = Run.IsEnabled = true;
+            Inputs.IsEnabled = ViewReport.IsEnabled = Choices.IsEnabled = CreateShortcut.IsEnabled = Run.IsEnabled = true;
             SetInstallAction(current);
             Install.Visibility = Visibility.Visible;
             Summary.Text = stageMessage;
@@ -284,8 +297,80 @@ public partial class MainWindow : Window
     {
         var plan = ModManager.Current(installed);
         ModsButton.IsEnabled=ModManager.Available;
-        BuildName.Text = "v0.9   /   " + plan.Profile;
+        BuildName.Text = $"v{Release.CurrentVersion}   /   {plan.Profile}";
         ScenarioName.Text = ModPlan.Scenarios[plan.Scenario];
+    }
+
+    private async Task CheckForUpdateAsync()
+    {
+        try
+        {
+            var update = await Task.Run(() => Release.CheckUpdateAsync(updateChecks.Token));
+            if (update == null || updateChecks.IsCancellationRequested || !IsLoaded) return;
+            availableUpdate = update;
+            UpdateText.Text = $"Update available: FreeFalcon Central {update.Tag}";
+            UpdateBanner.Visibility = Visibility.Visible;
+        }
+        catch (Exception) { /* Keep setup and Play available offline. */ }
+    }
+
+    private void OpenUpdateClicked(object sender, RoutedEventArgs e)
+    {
+        if (availableUpdate == null) return;
+        try { Process.Start(new ProcessStartInfo(availableUpdate.Url) { UseShellExecute = true }); }
+        catch (Exception error)
+        {
+            if (PlayPanel.IsVisible) PlayStatus.Text = error.Message;
+            else Summary.Text = error.Message;
+        }
+    }
+
+    private void DismissUpdateClicked(object sender, RoutedEventArgs e) => UpdateBanner.Visibility = Visibility.Collapsed;
+
+    private void RefreshShortcut()
+    {
+        try
+        {
+            shortcutInfo = DesktopShortcut.Inspect(installed);
+            if (shortcutInfo.State == ShortcutState.Present)
+            {
+                ShortcutStatus.Text = "Desktop shortcut ready";
+                ShortcutStatus.Foreground = (System.Windows.Media.Brush)FindResource("Muted");
+                ShortcutButton.Visibility = Visibility.Collapsed;
+            }
+            else if (shortcutInfo.State == ShortcutState.DifferentTarget)
+            {
+                ShortcutStatus.Text = "Desktop shortcut points to another folder";
+                ShortcutStatus.Foreground = (System.Windows.Media.Brush)FindResource("Gold");
+                ShortcutButton.Content = "Update desktop shortcut";
+                ShortcutButton.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                ShortcutStatus.Text = "No desktop shortcut";
+                ShortcutStatus.Foreground = (System.Windows.Media.Brush)FindResource("Muted");
+                ShortcutButton.Content = "Create desktop shortcut";
+                ShortcutButton.Visibility = Visibility.Visible;
+            }
+        }
+        catch (Exception)
+        {
+            shortcutInfo = null;
+            ShortcutStatus.Text = "";
+            ShortcutButton.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ShortcutClicked(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            bool updating = shortcutInfo?.State == ShortcutState.DifferentTarget;
+            DesktopShortcut.Create(installed, overwrite: updating);
+            RefreshShortcut();
+            PlayStatus.Text = updating ? "Desktop shortcut updated." : "Desktop shortcut created.";
+        }
+        catch (Exception error) { PlayStatus.Text = error.Message; }
     }
 
     private bool registered;
@@ -302,6 +387,8 @@ public partial class MainWindow : Window
         PlayStatus.Text = "Checking the installation…";
         FilesStatus.Text = "Checking game files and radio voices…";
         RegistryStatus.Text = "";
+        ShortcutStatus.Text = "";
+        ShortcutButton.Visibility = Visibility.Collapsed;
         try
         {
             await Task.Run(() =>
@@ -313,6 +400,7 @@ public partial class MainWindow : Window
             });
             FilesStatus.Text = "Game and runtime checked   ·   31,322 radio clips";
             ShowBuild();
+            RefreshShortcut();
             registered = Registration.IsRegistered(target);
             if (!registered)
             {

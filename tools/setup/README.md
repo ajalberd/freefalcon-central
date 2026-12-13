@@ -4,11 +4,11 @@ The Windows x64 launcher installs a patched FreeFalcon 6 from your FF6d media.
 It reads the archives directly and never runs the original installer. Start
 setup as a regular user. Only the Falcon 4.1 registration needs Windows approval.
 
-**[Download FreeFalcon-Central-Setup.exe](https://github.com/ajalberd/freefalcon-central/releases/download/v0.9.0/FreeFalcon-Central-Setup.exe)**
+**[Download FreeFalcon-Central-Setup.exe](https://github.com/ajalberd/freefalcon-central/releases/download/v0.9.1/FreeFalcon-Central-Setup.exe)**
 and follow [the installation steps](#prepare-a-fresh-installation). For an online
 install, you can skip all release ZIPs and the build instructions below.
 
-## Central Edition 0.9.0
+## Central Edition 0.9.1
 
 See [release notes and profile guide](RELEASE.md) for new installs, upgrades, campaign saves, mod conflicts and the bundled campaign tools. Fresh installs use Korea China War with railways, campaign fixes and the enhanced cockpit. Choose Classic FF6 in Mods to restore the original campaign and cockpit.
 
@@ -19,7 +19,7 @@ Build the full Windows release using PowerShell 7 and a full Git clone. The sour
 .\tools\setup\build_release.ps1 -GameDir 'C:\Games\FreeFalcon6'
 ```
 
-This needs Visual Studio 2022 x64 C++ with ATL, the Windows SDK, CMake, a Vulkan driver or SDK, .NET 8, Python 3 with NumPy and a stock Central install for testing. The script checks pinned dependency downloads, compiles the native engine and texture helper, audits the mesh, tests the launcher and verifies a reversible install on a temporary copy. It writes the single-file launcher, ZIPs, Git snapshot and patch, release manifest and checksums in dist\v0.9.0. Use -CampaignBase to point at a clean staged Central Game folder and -ReuseEngine to package the existing native build. A new native build requires disabling the previous cockpit before changing versions. The plain build.ps1 command builds a launcher without the engine pack. To test the desktop render after enabling the pack, run tools/uitest/run.ps1 with -Script cockpit.txt and -Install pointing to the game folder. Check the captures in uitest/out and the [CJ] entries in FFDebug.log.
+This needs Visual Studio 2022 x64 C++ with ATL, the Windows SDK, CMake, a Vulkan driver or SDK, .NET 8, Python 3 with NumPy and a stock Central install for testing. The script checks pinned dependency downloads, compiles the native engine and texture helper, audits the mesh, tests the launcher and verifies a reversible install on a temporary copy. It writes the single-file launcher, ZIPs, Git snapshot and patch, release manifest and checksums in dist\v0.9.1. Use -CampaignBase to point at a clean staged Central Game folder and -ReuseEngine to package the existing native build. A new native build requires disabling the previous cockpit before changing versions. The plain build.ps1 command builds a launcher without the engine pack. To test the desktop render after enabling the pack, run tools/uitest/run.ps1 with -Script cockpit.txt and -Install pointing to the game folder. Check the captures in uitest/out and the [CJ] entries in FFDebug.log.
 
 ## Prepare a fresh installation
 

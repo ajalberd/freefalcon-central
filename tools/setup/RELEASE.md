@@ -1,6 +1,11 @@
-# FreeFalcon Central 0.9.0 for Windows x64
+# FreeFalcon Central 0.9.1 for Windows x64
 
-**[Download FreeFalcon-Central-Setup.exe](https://github.com/ajalberd/freefalcon-central/releases/download/v0.9.0/FreeFalcon-Central-Setup.exe)** and run it as a regular user. This is the only GitHub download you need for an online install. If you already downloaded the Windows ZIP, it contains the same EXE.
+**[Download FreeFalcon-Central-Setup.exe](https://github.com/ajalberd/freefalcon-central/releases/download/v0.9.1/FreeFalcon-Central-Setup.exe)** and run it as a regular user. This is the only GitHub download you need for an online install. If you already downloaded the Windows ZIP, it contains the same EXE.
+
+## New in 0.9.1
+
+- **Automatic update check:** The launcher checks GitHub in the background at startup and displays a dismissible banner when a newer stable launcher release is available. Offline use and **Play** remain uninterrupted.
+- **Desktop shortcut:** Fresh setup offers a **Create desktop shortcut** option (checked by default), and existing installs detect whether a shortcut already points to the game folder and offer **Create desktop shortcut** or **Update desktop shortcut**.
 
 Select your original `Source.FF5` or `FF6d.7z` and an empty game directory. If you select `FreeFalcon6.0_Installer.exe`, keep `Source.FF5` beside it. Select **Run checks**, then **Install**. Setup downloads and verifies the base patch, applies Central Edition and installs the launcher. Approve registration of Falcon 4.1. Future launches use **FreeFalcon Central.exe** in the game folder.
 

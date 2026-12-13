@@ -12,7 +12,7 @@ try {
         & pwsh -NoProfile -File "$PSScriptRoot/build_cockpit.ps1" -GameDir $GameDir -NativeOnly
     }
     $release = 'campaign-overhaul-1'
-    $version = '0.9.0'
+    $version = '0.9.1'
     $dir = "dist/v$version"
     New-Item -ItemType Directory -Force build,$dir | Out-Null
     $utilities = [ordered]@{
@@ -45,7 +45,7 @@ try {
     $oldIndex = $env:GIT_INDEX_FILE
     $env:GIT_INDEX_FILE = "$pwd\build\release-$([guid]::NewGuid()).index"
     try {
-        # Keep the 0.9.0 source patch usable after the launcher lands on main.
+        # Keep the source patch usable after the launcher lands on main.
         $base = git rev-parse --verify '64a3275fb704c68ccc6f1a6f8c2dae95e4e70cf6^{commit}'
         git read-tree HEAD
         git -c core.safecrlf=false add -- README.md Falcon4.vcxproj src/graphics/bsplib/cockpitmesh.h src/graphics/bsplib/objectlod.cpp src/graphics/bsplib/texbank.cpp src/graphics/dxengine/common/shaders/ffemu.hlsl src/graphics/dxengine/d3d12/d3d12texturemanager.cpp src/graphics/dxengine/dxengine.vcxproj src/graphics/include/display.h src/graphics/renderer/display.cpp src/sim/otwdrive/vcock.cpp src/tools/st80conv/st80conv.vcxproj src/ui/src/f4config.cpp src/ui/src/uitest.cpp tools/setup tools/models/DirectXTex.LICENSE.txt tools/models/cockpit_audit.py tools/models/cockpit_tool.cpp tools/uitest/cockpit.txt
