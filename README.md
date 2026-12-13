@@ -9,30 +9,30 @@ with friends, follow a dynamic campaign, or explore the theater in the Campaign 
 
 ## Quick Start
 
-**[Download FreeFalcon Central 0.9.0 for Windows x64](https://github.com/ajalberd/freefalcon-central/releases/download/v0.9.0/FreeFalcon-Central-0.9.0-win-x64.zip)** · [Release notes and checksums](https://github.com/ajalberd/freefalcon-central/releases/tag/v0.9.0)
+**[Download FreeFalcon-Central-Setup.exe](https://github.com/ajalberd/freefalcon-central/releases/download/v0.9.0/FreeFalcon-Central-Setup.exe)** · Windows x64 · [v0.9.0 release notes and checksums](https://github.com/ajalberd/freefalcon-central/releases/tag/v0.9.0)
 
-The ZIP includes the launcher and setup guide. You need your own FreeFalcon 6 game
-data. If you already use **FreeFalcon Central.exe**, follow the
+**For an online install, the EXE is the only GitHub download you need.** Skip all
+the ZIPs. Have your original FreeFalcon 6 media ready and allow **10 GiB** of free
+space on a local drive. If you already use **FreeFalcon Central.exe**, follow the
 [Central upgrade guide](tools/setup/RELEASE.md) before replacing any files.
 
 ### Install Central from original FF6d media
 
-Allow **10 GiB** on a local drive. Extract the Windows ZIP and open
-**FreeFalcon-Central-Setup.exe**. The launcher downloads the required game patch
-automatically. You can skip the separate component archives.
-
-1. Select `Source.FF5` or `FF6d.7z`. You can also
+1. Run **FreeFalcon-Central-Setup.exe** and select `Source.FF5` or `FF6d.7z`. You can also
    select `FreeFalcon6.0_Installer.exe` if `Source.FF5` is beside it. Central reads
    the original media without running the old installer.
 2. Choose a new or empty folder such as `C:\Games\FreeFalcon6`. Select **Run checks**,
-   then **Install**. For offline setup, put the
-   [base patch ZIP](https://github.com/ajalberd/freefalcon-central/releases/download/campaign-overhaul-1/FFViper-campaign-overhaul-patch.zip)
-   beside the setup program.
+   then **Install**. Setup downloads and verifies the base patch, applies the Central
+   Edition profile and installs the launcher in your game folder.
 3. Approve the Windows prompt to register **Falcon 4.1**. Your Falcon 4.0 registry
    entry stays intact. If you cancel, open **FreeFalcon Central.exe** in the game
    folder and select **Finish setup**.
 4. Select **Play**, choose **Korea** and start the **first campaign** for China War.
    Use **FreeFalcon Central.exe** in the game folder for subsequent launches.
+
+**Offline install only** · Download the
+[base patch ZIP](https://github.com/ajalberd/freefalcon-central/releases/download/campaign-overhaul-1/FFViper-campaign-overhaul-patch.zip)
+in advance and place it beside the setup EXE without extracting it.
 
 ### Patch an existing FreeFalcon 6 installation without Central
 
@@ -42,7 +42,7 @@ and the enhanced cockpit, use the fresh installation instructions above.
 1. Close the game and back up your FreeFalcon folder, including your saves.
 2. Open the [Windows patch release](https://github.com/ajalberd/freefalcon-central/releases/tag/campaign-overhaul-1)
    and download **FFViper-campaign-overhaul-patch.zip** under **Assets**.
-3. Extract the ZIP to a temporary folder. Follow **INSTALL** in `README-PATCH.txt`
+3. Extract **FFViper-campaign-overhaul-patch.zip** to a temporary folder. Follow **INSTALL** in `README-PATCH.txt`
    to copy `FFViper.exe` and the `art` folder into your game directory. Copy only
    the listed DLLs that are missing from your installation.
 4. Start `FFViper.exe` from the game directory.

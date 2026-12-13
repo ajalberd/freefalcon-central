@@ -4,6 +4,10 @@ The Windows x64 launcher installs a patched FreeFalcon 6 from your FF6d media.
 It reads the archives directly and never runs the original installer. Start
 setup as a regular user. Only the Falcon 4.1 registration needs Windows approval.
 
+**[Download FreeFalcon-Central-Setup.exe](https://github.com/ajalberd/freefalcon-central/releases/download/v0.9.0/FreeFalcon-Central-Setup.exe)**
+and follow [the installation steps](#prepare-a-fresh-installation). For an online
+install, you can skip all release ZIPs and the build instructions below.
+
 ## Central Edition 0.9.0
 
 See [release notes and profile guide](RELEASE.md) for new installs, upgrades, campaign saves, mod conflicts and the bundled campaign tools. Fresh installs use Korea China War with railways, campaign fixes and the enhanced cockpit. Choose Classic FF6 in Mods to restore the original campaign and cockpit.
