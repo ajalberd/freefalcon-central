@@ -3,6 +3,15 @@ using Microsoft.Win32;
 using System.IO.Compression;
 using System.Security.Cryptography;
 
+if (args is ["--verify-base-patch"])
+{
+    var remotePatch = await Release.LookupPatchAsync(default);
+    if (remotePatch != Release.Supported) throw new InvalidDataException("Unexpected base patch.");
+    await remotePatch.ReadPatchAsync(null, _ => {}, default);
+    Console.WriteLine($"PASS  Downloaded and verified {remotePatch.Tag} / {remotePatch.Name} from GitHub.");
+    return 0;
+}
+
 if (args is ["--utilities",var toolGame])
 {
     var home=Directory.CreateTempSubdirectory("Central Tools ");
@@ -330,6 +339,8 @@ Expect(Destination.ValidatePath(@"D:\Flight Sims\FreeFalcon 6\") == @"D:\Flight 
 
 string asset = """{"name":"FFViper-example-patch.zip","size":120,"digest":"sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"}""";
 string json = """{"tag_name":"example","draft":false,"prerelease":false,"assets":[{"name":"FreeFalcon-campsim.zip"},""" + asset + "]}";
+Expect(Release.PatchEndpoint.EndsWith("/releases/tags/" + Release.Supported.Tag, StringComparison.Ordinal),
+    "Resolve the base patch by tag even when a newer launcher is published");
 Expect(Release.Parse(json).Tag == "example", "Unique stable patch");
 Reject(() => Release.Parse(json.Replace("false", "true")), "Draft or preview");
 Reject(() => Release.Parse(json.Replace(asset, asset + "," + asset)), "Ambiguous patch assets");

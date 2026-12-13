@@ -51,13 +51,13 @@ public static class Preflight
 
         async Task<Release?> CheckRelease()
         {
-            Update(Stage.Release, Status.Checking, "Looking up the latest stable GitHub release…");
+            Update(Stage.Release, Status.Checking, "Checking the required game patch on GitHub…");
             try
             {
-                var patch = await Release.LatestAsync(token);
+                var patch = await Release.LookupPatchAsync(token);
                 if (patch != Release.Supported)
                 {
-                    Update(Stage.Release, Status.Review, $"{patch.Tag} needs an updated launcher. Only base staging is available.");
+                    Update(Stage.Release, Status.Review, $"The patch does not match {Release.Supported.Tag}. Only base staging is available.");
                     return patch;
                 }
                 Update(Stage.Release, Status.Passed, $"{patch.Tag}   ·   {patch.Name}   ·   {patch.Bytes / 1048576.0:0.0} MiB", patch.Tag);

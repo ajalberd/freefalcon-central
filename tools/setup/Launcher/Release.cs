@@ -8,15 +8,17 @@ namespace FreeFalcon.Setup;
 public record Release(string Tag, string Name, long Bytes, string Sha256)
 {
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(15) };
-    private const string Latest = "https://api.github.com/repos/ajalberd/freefalcon-central/releases/latest";
+    private const string UserAgent = "FreeFalcon-Central-Setup/0.9.0";
+    // The latest release may be a launcher. Resolve the base patch independently.
+    internal static string PatchEndpoint => $"https://api.github.com/repos/ajalberd/freefalcon-central/releases/tags/{Supported.Tag}";
     // A new release must be paired with its tested resource set, even if the ZIP name still matches.
     public static readonly Release Supported = new("campaign-overhaul-1", "FFViper-campaign-overhaul-patch.zip",
         41398816, "3771938e532212a4169f5f149d34501a877cde8fd158a6b310e5750d712bd059");
 
-    public static async Task<Release> LatestAsync(CancellationToken token)
+    public static async Task<Release> LookupPatchAsync(CancellationToken token)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, Latest);
-        request.Headers.UserAgent.ParseAdd("FreeFalcon-Central-Setup/0.3");
+        using var request = new HttpRequestMessage(HttpMethod.Get, PatchEndpoint);
+        request.Headers.UserAgent.ParseAdd(UserAgent);
         using var response = await Client.SendAsync(request, token);
         response.EnsureSuccessStatusCode();
         return Parse(await response.Content.ReadAsStringAsync(token));
@@ -45,7 +47,7 @@ public record Release(string Tag, string Name, long Bytes, string Sha256)
         timeout.CancelAfter(TimeSpan.FromMinutes(5));
         var url = $"https://github.com/ajalberd/freefalcon-central/releases/download/{Tag}/{Name}";
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.UserAgent.ParseAdd("FreeFalcon-Central-Setup/0.3");
+        request.Headers.UserAgent.ParseAdd(UserAgent);
         try
         {
             using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);

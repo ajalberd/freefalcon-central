@@ -79,7 +79,7 @@ public partial class MainWindow : Window
         rows.Add(new(Stage.Media, Status.Waiting, "Verify the original files by SHA-256"));
         rows.Add(new(Stage.Registry, Status.Waiting, "Locate Falcon 4.0 and FreeFalcon"));
         rows.Add(new(Stage.Destination, Status.Waiting, "Check isolation, space and access"));
-        rows.Add(new(Stage.Release, Status.Waiting, "Find the latest stable release on GitHub"));
+        rows.Add(new(Stage.Release, Status.Waiting, "Verify the required game patch on GitHub"));
     }
 
     private void InputChanged(object sender, TextChangedEventArgs e)

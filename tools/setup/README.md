@@ -39,11 +39,11 @@ This needs Visual Studio 2022 x64 C++ with ATL, the Windows SDK, CMake, a Vulkan
 6. Select **Play**. Select **Run in a window** for a windowed session.
    Future launches use the installed launcher without the media or GitHub.
 
-The launcher checks GitHub for a compatible stable release. For offline use,
+The launcher checks the [campaign-overhaul-1 release](https://github.com/ajalberd/freefalcon-central/releases/tag/campaign-overhaul-1) on GitHub. For offline use,
 place `FFViper-campaign-overhaul-patch.zip` beside the launcher or the original
 media. A completed copy has its own cached ZIP. If GitHub is unavailable and
 there is no local copy, **Stage base** or **Verify stage** remains available.
-If GitHub reports a different release, update the launcher before patching.
+Publishing a newer launcher does not change which base patch this build uses.
 
 ## Where the files go
 
@@ -147,7 +147,7 @@ is ignored by Git. For a distributable build, omit it or pass
   character set or over 150 encoded bytes are rejected. Space estimates exclude
   optional add-ons. The launcher checks access with an existing directory
   handle and rechecks the paths before publishing each copy.
-- **Release** reads the public GitHub latest-release API. It looks for one
+- **Release** checks the pinned release tag through the public GitHub API. It looks for one
   stable `FFViper-*-patch.zip` asset. Its tag, filename, size and SHA-256 must
   match the release supported by this build. Setup verifies the exact length
   and SHA-256 of downloaded, local and cached ZIPs before reading any entries.
