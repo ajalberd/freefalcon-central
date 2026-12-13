@@ -45,13 +45,14 @@ try {
     $oldIndex = $env:GIT_INDEX_FILE
     $env:GIT_INDEX_FILE = "$pwd\build\release-$([guid]::NewGuid()).index"
     try {
-        $base = git rev-parse HEAD
+        # Keep the 0.9.0 source patch usable after the launcher lands on main.
+        $base = git rev-parse --verify '64a3275fb704c68ccc6f1a6f8c2dae95e4e70cf6^{commit}'
         git read-tree HEAD
         git -c core.safecrlf=false add -- README.md Falcon4.vcxproj src/graphics/bsplib/cockpitmesh.h src/graphics/bsplib/objectlod.cpp src/graphics/bsplib/texbank.cpp src/graphics/dxengine/common/shaders/ffemu.hlsl src/graphics/dxengine/d3d12/d3d12texturemanager.cpp src/graphics/dxengine/dxengine.vcxproj src/graphics/include/display.h src/graphics/renderer/display.cpp src/sim/otwdrive/vcock.cpp src/tools/st80conv/st80conv.vcxproj src/ui/src/f4config.cpp src/ui/src/uitest.cpp tools/setup tools/models/DirectXTex.LICENSE.txt tools/models/cockpit_audit.py tools/models/cockpit_tool.cpp tools/uitest/cockpit.txt
         $tree = git write-tree
         git archive --format=zip --prefix=freefalcon-central/ -o "$dir/$prefix-source.zip" $tree
-        git diff --binary --cached "--output=$dir/$prefix.patch" HEAD
-        git read-tree HEAD
+        git diff --binary --cached "--output=$dir/$prefix.patch" $base
+        git read-tree $base
         git apply --check --cached --whitespace=nowarn "$dir/$prefix.patch"
     } finally {
         Remove-Item -LiteralPath $env:GIT_INDEX_FILE -ErrorAction SilentlyContinue
