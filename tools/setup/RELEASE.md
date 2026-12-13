@@ -1,6 +1,6 @@
 # FreeFalcon Central 0.9.0 for Windows x64
 
-Extract the Windows ZIP and open **FreeFalcon-Central-Setup.exe** as a regular user. Select your original FF6d installer and an empty game directory. Run checks, then install. Setup needs the pinned campaign-overhaul-1 patch from GitHub or a verified FFViper-campaign-overhaul-patch.zip beside the setup program or media. Approve registration of Falcon 4.1. Future launches use **FreeFalcon Central.exe** in the game folder.
+Extract the Windows ZIP and open **FreeFalcon-Central-Setup.exe** as a regular user. Select your original `Source.FF5` or `FF6d.7z` and an empty game directory. If you select `FreeFalcon6.0_Installer.exe`, keep `Source.FF5` beside it. Run checks, then install. Setup needs the pinned campaign-overhaul-1 patch from GitHub or a verified FFViper-campaign-overhaul-patch.zip beside the setup program or media. Approve registration of Falcon 4.1. Future launches use **FreeFalcon Central.exe** in the game folder.
 
 For an existing Central installation, close the game and old launcher. Start the new setup program and open **Mods**. Select **Central Edition** and **Apply profile** to install this launcher with the new profile. If your existing enhanced engine is from a different native build, first disable that cockpit with its matching launcher. Keep the Central Backups folder.
 

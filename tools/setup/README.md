@@ -9,7 +9,7 @@ setup as a regular user. Only the Falcon 4.1 registration needs Windows approval
 See [release notes and profile guide](RELEASE.md) for new installs, upgrades, campaign saves, mod conflicts and the bundled campaign tools. Fresh installs use Korea China War with railways, campaign fixes and the enhanced cockpit. Choose Classic FF6 in Mods to restore the original campaign and cockpit.
 
 See [Enhanced 3D cockpit](COCKPIT.md) for controls, installation and removal.
-Build the full Windows release from a clean checkout using PowerShell 7.
+Build the full Windows release using PowerShell 7 and a full Git clone. The source patch uses the pre-launcher commit `64a3275f` as its base.
 
 ```powershell
 .\tools\setup\build_release.ps1 -GameDir 'C:\Games\FreeFalcon6'
@@ -19,7 +19,8 @@ This needs Visual Studio 2022 x64 C++ with ATL, the Windows SDK, CMake, a Vulkan
 
 ## Prepare a fresh installation
 
-1. Open `FreeFalcon-Central-Setup.exe` from the build output. Put it beside your
+1. Use `Source.FF5` or `FF6d.7z`. Selecting `FreeFalcon6.0_Installer.exe` also requires
+   `Source.FF5` in the same folder. Open `FreeFalcon-Central-Setup.exe` beside your
    original media for automatic discovery, drop a file or folder onto the window,
    or use **Browse**. A path passed as the first argument also starts a scan.
 2. Enter the full path of a new or empty game directory, then select **Run checks**.

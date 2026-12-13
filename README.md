@@ -1,17 +1,67 @@
 # FreeFalcon — FFViper
 
-A campaign-based, multiplayer, open-source flight simulator in the Falcon 4.0 line — rebuilt on a
-modern engine, flown in VR, and given a campaign that actually fights a war.
+FreeFalcon is an open-source flight simulator in the Falcon 4.0 family. Fly solo or
+with friends, follow a dynamic campaign, or explore the theater in the Campaign Editor.
 
-![The campaign editor on Korea's save0, showing the railway network: the North and South Korean main
-lines and the Chinese and Russian lines that cross into them](media/campaign-editor-rail.jpg)
+![Korea in the Campaign Editor with railway lines across both Koreas and into China and Russia](media/campaign-editor-rail.jpg)
 
-*The campaign editor (`tools/campaign-editor`) on Korea's opening campaign, with the railway layer:
-21 routes from OpenStreetMap, from Shenyang and the Russian border down to Busan.*
+*The Campaign Editor shows Korea's opening campaign with the railway layer enabled.*
 
-FreeFalcon was once a project to mod the original MicroProse Falcon 4.0. FFViper is the fork that took
-it from there. Everything below is new since the fork; [CHANGELOG.md](CHANGELOG.md) has the full list,
-and the topic write-ups linked from each section have the details and the reasoning.
+## Quick Start
+
+**Windows x64** · You need your own FreeFalcon 6 game data. If you already use
+**FreeFalcon Central.exe**, follow the [Central upgrade guide](tools/setup/RELEASE.md)
+before replacing any files.
+
+### I already have a working FreeFalcon 6 installation
+
+1. Close the game and back up your FreeFalcon folder, including your saves.
+2. Open the [Windows patch release](https://github.com/ajalberd/freefalcon-central/releases/tag/campaign-overhaul-1)
+   and download **FFViper-campaign-overhaul-patch.zip** under **Assets**.
+3. Extract the ZIP to a temporary folder. Follow **INSTALL** in `README-PATCH.txt`
+   to copy `FFViper.exe` and the `art` folder into your game directory. Copy only
+   the listed DLLs that are missing from your installation.
+4. Start `FFViper.exe` from the game directory.
+
+### I'm starting from original FF6d media
+
+**Central Edition 0.9.0 is available as [source](tools/setup/README.md#central-edition-090).**
+The public patch above requires an existing game installation. A prebuilt Central
+launcher has not been published on GitHub yet.
+
+If you have a build of **FreeFalcon-Central-Setup.exe**, allow **10 GiB** of free
+space on a local drive and follow these steps.
+
+1. Open the Central setup program. Select `Source.FF5` or `FF6d.7z`. You can also
+   select `FreeFalcon6.0_Installer.exe` if `Source.FF5` is beside it. Central reads
+   the original media without running the old installer.
+2. Choose a new or empty folder such as `C:\Games\FreeFalcon6`. Select **Run checks**,
+   then **Install**. For offline setup, put the patch ZIP beside the setup program.
+3. Approve the Windows prompt to register **Falcon 4.1**. Your Falcon 4.0 registry
+   entry stays intact. If you cancel, open **FreeFalcon Central.exe** in the game
+   folder and select **Finish setup**.
+4. Select **Play**, choose **Korea** and start the **first campaign** for China War.
+   Use **FreeFalcon Central.exe** in the game folder for subsequent launches.
+
+### Make Central Edition your own
+
+The default profile includes **Korea China War**, railways, campaign fixes and the
+[enhanced 3D cockpit](tools/setup/COCKPIT.md) with animated controls and 4K panels.
+
+| I want to… | Open in the launcher |
+| --- | --- |
+| Map my keyboard, stick and throttle | **Controls** |
+| Switch to Classic FF6, Korea Escalation or Korea Rail War | **Mods** → choose a profile → **Apply profile** |
+| Change cockpit detail, use replacement music or import a data mod | **Mods** |
+| Install or manage optional theaters | **Theaters** |
+| Adjust desktop fit, menu scale or renderer | **Settings** |
+| Open the Campaign Editor or Campaign Lab | **Utilities** (requires Python 3) |
+
+Close the game before switching profiles. Central keeps named Korea and Korea 2012
+campaign saves separate for each campaign choice. Switch back to see your earlier
+saves and keep the `Central Backups` folder in place.
+
+[Setup guide](tools/setup/README.md) · [Profiles and upgrades](tools/setup/RELEASE.md) · [Changelog](CHANGELOG.md)
 
 ## Highlights
 
@@ -71,19 +121,27 @@ The dynamic campaign looked alive but its ground war was stuck. Measured with a 
 - **Reserves drove backwards**, DPRK never counter-attacked, alert flights never scrambled — each
   traced and switchable.
 
-Every fix is a config switch, so stock behaviour is one line away; the ground-AI fixes are on by default. Around them: package planning from a
+Central Edition enables the campaign fixes by default. With the standalone patch, check
+the [release notes](https://github.com/ajalberd/freefalcon-central/releases/tag/campaign-overhaul-1)
+for the settings in `FFViper.cfg`. Campaign features include package planning from a
 right-click, logistics overlays (power, supply, production, damage, depots/army bases, active battles & pushes), a FLOT line, supply interdiction
 and damage-aware routing, naval fleet tactics and coastal logistics convoys, upgraded ATO target/TOT/preview/join, clickable news feed, campaign hotkeys, and campaign music that follows the war.
 See [SUPPLY-DESIGN.md](doc/campaign/SUPPLY-DESIGN.md) and [GROUND-MOVEMENT-COMPLETE-FOR-BMS.md](doc/campaign/GROUND-MOVEMENT-COMPLETE-FOR-BMS.md).
 
-### campsim and the Campaign Lab
+### Campaign Lab and campsim
 `campsim` runs the **real campaign AI headless** — days of war in seconds, many seeds in parallel —
 with knobs for every switch and a timeline of every unit, objective and supply flow. The **Campaign
 Lab** (`tools/campsim/serve.py`) starts runs, overlays their charts and replays them on a map. Every
 campaign change above was measured in it before it shipped.
 
-**Where to find `campsim`:**
-- **Prebuilt binary (Windows x64):** Download `FreeFalcon-campsim.zip` from the [latest GitHub Release](https://github.com/ajalberd/freefalcon-central/releases/latest) — it includes `campsim.exe` plus the Campaign Lab GUI and batch scripts.
+In Central Edition, open **Utilities → Campaign Lab** and keep the Utilities
+window open while it runs. For the standalone tools, download **FreeFalcon-campsim.zip**
+from the [campaign tools release](https://github.com/ajalberd/freefalcon-central/releases/tag/campaign-overhaul-1).
+See the [campsim guide](tools/campsim/README.md) for setup, batch runs and replay options.
+
+<details>
+<summary>Build and run campsim from source on Windows</summary>
+
 - **Build from source:** Build the `campsim` target in `FreeFalcon.sln` (Release x64):
   ```powershell
   MSBuild.exe FreeFalcon.sln /t:campsim /p:Configuration=Release /p:Platform=x64 /m
@@ -114,7 +172,7 @@ campaign change above was measured in it before it shipped.
    ```
    Arguments: `<game_dir> <save> <days> <seed> [timeline.jsonl] [frame_minutes] [knob=value ...]`.
 
-See [tools/campsim/README.md](tools/campsim/README.md) for the full list of knobs, timeline format, and theater options.
+</details>
 
 ### Korea Escalation
 A JSGME campaign mod in which **China and Russia actually join the war**: staged forward, cloned to
@@ -123,10 +181,10 @@ and a war that ends only with Pyongyang *and* Wonsan. See
 [tools/campsim/KOREA-ESCALATION.md](tools/campsim/KOREA-ESCALATION.md).
 
 ### Railways — Korea Rail War
-*Shipped on `main`, with the JSGME mod "Korea Rail War".*
-No Falcon theater ever had a railway. Korea now has one: **21 routes from OpenStreetMap**, fitted to the
-terrain — both Koreas' main lines, China's lines into Sinuiju and Manpo, Russia's into Tumangang —
-drawn on the campaign map and in 3D.
+Central Edition includes **22 routes** from [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+They appear on the campaign map and in 3D. The network connects both Koreas with
+China and Russia. Choose **Korea Rail War** in **Mods** to play Escalation with railways.
+
 - **Supply trains** are real units: they run a timetable from a supply hub to the railhead, deliver
   from the national pools, and can be spotted, bombed and killed.
 - **Troop trains**: any battalion with a long march takes the train when that beats the road
@@ -140,10 +198,17 @@ drawn on the campaign map and in 3D.
 See [RAIL.md](doc/campaign/RAIL.md).
 
 ### The campaign editor
+
+Open **Utilities → Campaign Editor** in Central Edition, or download
+**FreeFalcon-campaign-editor.zip** from the
+[campaign tools release](https://github.com/ajalberd/freefalcon-central/releases/tag/campaign-overhaul-1).
+For the standalone editor, extract the ZIP, run `Campaign Editor.bat` with Python 3
+installed and select your game folder. Work on copies of your campaigns.
+
 `tools/campaign-editor` is an **external, browser-based editor** for theaters and campaigns (a
 dependency-free Python server): units, objectives, squadrons, victory conditions, weather, the class
 tables, cloning a theater into an era variant — every file format transcribed from the engine and
-checked byte-for-byte against the shipped data. On `rail-tracks` it also builds the OSM railways,
+checked byte-for-byte against the shipped data. It also builds the OSM railways,
 flattens uneven airstrips in the terrain and moves objectives. See [CAMPAIGN-EDITOR.md](doc/campaign/CAMPAIGN-EDITOR.md).
 
 ### Also
@@ -152,35 +217,14 @@ flattens uneven airstrips in the terrain and moves objectives. See [CAMPAIGN-EDI
   render-vs-sim use-after-free, a hang watchdog that writes a dump.
 - **A WiX patch installer** for an existing FreeFalcon 6 install.
 
-## Enhanced 3D cockpit
-
-The [optional CJ cockpit pack](tools/setup/COCKPIT.md) includes fitted readouts,
-animated controls, surface and lighting adjustments and a locally generated 4K panel atlas.
-Use **Add-ons** to install or remove it. See the [release build instructions](tools/setup/README.md#cockpit-release).
-
-## First-time setup on Windows
-
-The [FreeFalcon Central launcher](tools/setup/README.md) can check original FF6d media,
-Falcon registry paths, a proposed game folder and the latest GitHub patch. It also
-detects optional theaters and music. **Run checks** is read-only. **Install**
-extracts and verifies the base files, applies the supported Central patch, builds
-the radio voice bank and installs the launcher alongside the game. Approve the
-Windows prompt to register Falcon 4.1. Open **FreeFalcon Central.exe** in the
-game folder for future launches. Setup leaves the Falcon 4.0 key alone.
-[Central Edition 0.9.0](tools/setup/RELEASE.md) defaults to Korea China War with
-railways, campaign improvements and an enhanced 3D cockpit. Use **Mods** to switch
-profiles, import data packages and manage music. The launcher also provides
-desktop sizing, multi-device controls, theater management and campaign utilities.
-
 ## Build Instructions
 
-This is only a summary of the requirements and assumes a knowledge of your
-way around installing libraries on your system. For more detail, see
-[our documentation](https://github.com/FreeFalcon/docs).
+For the Windows launcher and its bundled components, follow the
+[Central Edition build guide](tools/setup/README.md#central-edition-090).
+The instructions below cover the game solution.
 
-FreeFalcon currently requires Visual Studio 2026 community edition. You will 
-need Windows SDK and DirectX installed with Visual Studio and Kronis OpenXR 
-Headers and Loader packages installed via nuget package manager.
+The game solution targets Visual Studio 2026 with C++, the Windows SDK and
+DirectX. Restore the Khronos OpenXR headers and loader through NuGet.
 
 To load the Installer project, you'll need the latest version of the WiX
 Toolset, which can be found [here](http://wixtoolset.org/). Without this, you
@@ -206,30 +250,18 @@ Also, if you are planning on sending patches, be sure that you set Visual
 Studio to use spaces instead of tabs! This setting is located at
 Tools -> Options... -> Text Editor -> C/C++ -> Tabs, select "Insert spaces".
 
-## Adding new resources to the game directory
+### Game resources and the WiX installer
 
-Inside installer folder there's res subfolder that contains new textures, setup pages
-and other files needed to run the game correctly. copy contents of that folder into
-the game folder.
-
-## Building the Installer
-
-For patch installer build run build_patch.cmd from installer directory. It will 
-take exe from game dir and other files from res subfolder inside installer dir.
+For a development install, copy the contents of [`src/installer/res`](src/installer/res)
+into the game folder. To build the separate WiX patch installer, see the prerequisites
+in [`build_patch.cmd`](src/installer/build_patch.cmd) and run it from `src/installer`.
 
 ## Contributing
 
-You can contribute to the project in various ways.
+[Report a bug](https://github.com/ajalberd/freefalcon-central/issues) with the version,
+active profile and steps to reproduce it. Code contributions are welcome by pull request.
 
- * If you're a programmer, go ahead, fork us and hack away! If you feel that
-   you have something good going, send a pull request and we'll talk about
-   getting your code into the main source tree.
- * If you're not a programmer, not to worry! Just let us know if you find any
-   bugs or have any suggestions in the issue tracker.
+## License
 
-## Legal
-
-FreeFalcon doesn't have the cleanest history regarding its terms of use, but
-that all ends here. The code is now licensed under the rather liberal BSD
-2-clause license; for the first time in its history, FreeFalcon is truly free.
-See the LICENSE.md file for the full text of the license.
+The source code uses the [BSD 2-Clause license](LICENSE.md). The game data must
+come from your own FreeFalcon installation or media.
