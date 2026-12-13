@@ -7,6 +7,7 @@
 \***************************************************************************/
 #include <ciso646>
 #include "stdafx.h"
+#include "graphics/include/fflog.h"
 #include <io.h>
 #include <fcntl.h>
 #include "utils/lzss.h"
@@ -644,8 +645,20 @@ void TextureBankClass::ReadImageDDS(DWORD id)
     TexturePool[id].tex.flags = MPR_TI_DDS;
     TexturePool[id].tex.flags and_eq compl MPR_TI_PALETTE;
 
-    sprintf(szFile, "%s/%d.dds", baseName, id);
-    fp = fopen(szFile, "rb");
+    // Only the CJ atlas has an optional sibling. The original DDS stays intact.
+    extern bool g_bEnhancedCockpit, g_bCockpitAtlasHD;
+    fp = nullptr;
+    if (id==912 && g_bEnhancedCockpit && g_bCockpitAtlasHD &&
+        snprintf(szFile,sizeof szFile,"%s/912.central.dds",baseName) < int(sizeof szFile))
+    {
+        fp = fopen(szFile,"rb");
+        if (fp) FFDebugLog("[CJ] 4K panel atlas selected\n");
+    }
+    if (!fp)
+    {
+        sprintf(szFile, "%s/%d.dds", baseName, id);
+        fp = fopen(szFile, "rb");
+    }
 
     // RV - RED - Avoid CTD if a missing texture
     if (not fp)
@@ -733,6 +746,10 @@ void TextureBankClass::ReadImageDDS(DWORD id)
 
     case 1024:
         TexturePool[id].tex.flags or_eq MPR_TI_1024;
+        break;
+
+    case 4096:
+        TexturePool[id].tex.flags or_eq MPR_TI_4096;
         break;
 
     case 2048:

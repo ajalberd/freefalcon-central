@@ -1704,12 +1704,40 @@ bool VirtualDisplay::CleanupRttTarget()
     return false;
 }
 
+// Stock CJ glass corners, measured in the L1 mesh, inset inside the bezel.
+// Preserve alternate cockpit data and the atlas layout chosen by the user.
+void VirtualDisplay::FitCockpitGlass(bool lower)
+{
+    if (lower && canUL.x == 10.6f && canUL.y == 6.8f && canUL.z == 13.245f &&
+        canUR.x == 10.6f && canUR.y == 9.7f && canUR.z == 13.245f &&
+        canLL.x == 10.2f && canLL.y == 6.8f && canLL.z == 14.2f)
+    {
+        canUL = {15.540f, 9.582f, 16.660f};
+        canUR = {15.289f, 11.944f, 16.497f};
+        canLL = {14.634f, 9.551f, 17.605f};
+        fittedGlass = true;
+        canLR = {14.383f, 11.913f, 17.442f};
+    }
+    if (!lower && canUL.x == 16.4f && canUL.y == 2.85f && canUL.z == 4.25f &&
+        canUR.x == 16.4f && canUR.y == 5.5f && canUR.z == 4.25f &&
+        canLL.x == 16.4f && canLL.y == 2.85f && canLL.z == 5.205f)
+    {
+        canUL = {16.553f, 2.850f, 4.226f};
+        canUR = {16.551f, 5.475f, 4.234f};
+        canLL = {16.305f, 2.847f, 5.137f};
+        fittedGlass = true;
+        canLR = {16.303f, 5.472f, 5.145f};
+    }
+}
+
 void VirtualDisplay::SetRttCanvas(Tpoint* ul_, Tpoint* ur_, Tpoint* ll_,
                                   char blendMode_, float alpha_)
 {
     canUL = *ul_;
     canUR = *ur_;
     canLL = *ll_;
+    fittedGlass = false;
+    canLR = {canLL.x, canUR.y, canLL.z};
 
     switch (blendMode_)
     {
@@ -2039,6 +2067,7 @@ float g_fHudGainMax = 2.0f; // gain with the SYM wheel at 1 (full daylight); 1.0
 // is the pit's body->world rotation (ownshipRot).
 bool g_bRttGlare = false;
 float g_rttGlareScale = 1.0f;
+Tpoint g_rttGlareEye = {};
 Trotation g_rttGlareRot = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
 
 static void RttWorldXform(Tpoint* os)
@@ -2086,7 +2115,7 @@ void VirtualDisplay::DrawRttQuad()
     // Artscout - 2026 (D3D11 purge): additive-emissive RTT composite on ANY GPU backend (FF_RTTSOFT is in the
     // shared FFEmu.hlsl). Was g_bUseD3D11-only; g_bUseGpu enables it under D3D12 too (matches "additive on both").
     if (g_bUseGpu && rttBlendMode == STATE_CHROMA_TEXTURE_GOURAUD2)
-        compositeState = hudOcclude ? STATE_RTT_SOFT_DEPTH : STATE_RTT_SOFT;
+        compositeState = (hudOcclude || fittedGlass) ? STATE_RTT_SOFT_DEPTH : STATE_RTT_SOFT;
     r3d->context.RestoreState(compositeState);
     r3d->context.SelectTexture1(
         (DWORD_PTR)renderTexture); // Artscout - 2026 (x64): pointer-sized
@@ -2115,9 +2144,7 @@ void VirtualDisplay::DrawRttQuad()
     RttWorldXform(&os);
     r3d->TransformPoint(&os, &v1);
 
-    os.x = canLL.x;
-    os.y = canUR.y;
-    os.z = canLL.z;
+    os = canLR;
     RttWorldXform(&os);
     r3d->TransformPoint(&os, &v2);
 
@@ -2250,7 +2277,7 @@ void VirtualDisplay::DrawRttQuad()
         gs.x = canUR.x, gs.y = canUR.y, gs.z = canUR.z;
         RttWorldXform(&gs);
         r3d->TransformPoint(&gs, &g1);
-        gs.x = canLL.x, gs.y = canUR.y, gs.z = canLL.z;
+        gs = canLR;
         RttWorldXform(&gs);
         r3d->TransformPoint(&gs, &g2);
         gs.x = canLL.x, gs.y = canLL.y, gs.z = canLL.z;
@@ -2335,7 +2362,22 @@ void VirtualDisplay::DrawRttQuad()
                 const float ah = (float)renderTexture->m_nActualHeight;
                 const float u0 = (float)tLeft / aw, u1 = (float)tRight / aw;
                 const float v0t = (float)tTop / ah, v1b = (float)tBottom / ah;
-                const float g = g_fMfdGlare * ndl;
+                extern bool g_bEnhancedCockpit;
+                float reflection = 1.0f;
+                if (g_bEnhancedCockpit)
+                {
+                    const float eye[3] = {g_rttGlareEye.x, g_rttGlareEye.y, g_rttGlareEye.z};
+                    float dot = 0, len2 = 0;
+                    for (int c=0; c<3; ++c)
+                    {
+                        const float d = eye[c] - O[c] - .5f*(U[c]+V[c]);
+                        dot += d*N[c];
+                        len2 += d*d;
+                    }
+                    const float grazing = 1.f - fminf(1.f, fmaxf(0.f, dot/sqrtf(len2+1.e-8f)));
+                    reflection = .48f + .52f*grazing*grazing;
+                }
+                const float g = g_fMfdGlare * ndl * reflection;
                 const float glare[20] = {
                     O[0], O[1], O[2], 1.0f,
                     U[0], U[1], U[2], u0,

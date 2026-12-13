@@ -389,6 +389,12 @@
   <ItemGroup>
     <None Include="packages.config" />
   </ItemGroup>
+  <ItemDefinitionGroup Condition="'$(UseDirectXTex)'=='true'">
+    <ClCompile>
+      <PreprocessorDefinitions>FF_DIRECTXTEX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\..\..\build\DirectXTex-oct2025\DirectXTex;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
     <Import Project="..\..\..\packages\OpenXR.Loader.1.1.61\build\native\OpenXR.Loader.targets" Condition="Exists('..\..\..\packages\OpenXR.Loader.1.1.61\build\native\OpenXR.Loader.targets')" />

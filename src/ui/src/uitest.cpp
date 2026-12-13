@@ -359,8 +359,10 @@ static void Shot(const char *name)
 
 static void WindowShot(const char *name)
 {
-    HWND hwnd = gMainHandler->GetAppWnd();
-    RECT rc;
+    // Flight tears down the UI handler but retains the application window.
+    extern HWND mainAppWnd;
+    HWND hwnd = mainAppWnd;
+    RECT rc = {};
     GetClientRect(hwnd, &rc);
     const int w = rc.right - rc.left, h = rc.bottom - rc.top;
 
@@ -650,6 +652,7 @@ static void Layout(const char *name)
 
 static void Windows()
 {
+    if (!gMainHandler) { Log("INFO menu handler is inactive"); return; }
     char a[64];
     gMainHandler->EnterCritical();
 

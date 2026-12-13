@@ -1,0 +1,12 @@
+# Desktop smoke test for the CJ addon. Check [CJ] in FFDebug.log after the run.
+timeout 100
+waitwin UI_MAIN_SCREEN 50000
+wait 1100
+click IA_MAIN_CTRL
+wait 4500
+click SINGLE_FLY_CTRL
+wait 14500
+wshot cockpit
+wait 7000
+wshot cockpit_later
+quit

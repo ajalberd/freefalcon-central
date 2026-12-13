@@ -41,6 +41,8 @@
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
+      <!-- The launcher ships this helper to systems without a Win32 VC runtime. -->
+      <RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreaded</RuntimeLibrary>
       <AdditionalIncludeDirectories>$(ProjectDir)..\..\landh\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>false</SDLCheck>
@@ -54,7 +56,7 @@
       <!-- st80w.lib is a 1996 32-bit lib with no SAFESEH metadata -> /SAFESEH would fail the link
            ("unsafe module for SAFESEH image"). Disable SafeSEH exactly as the main Falcon4 project does. -->
       <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
-      <AdditionalOptions>/SAFESEH:NO %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/SAFESEH:NO /Brepro %(AdditionalOptions)</AdditionalOptions>
     </Link>
     <PostBuildEvent>
       <!-- ST80W.dll (32-bit codec) must sit next to the exe at runtime. Copy it from the

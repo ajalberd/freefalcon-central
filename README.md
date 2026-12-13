@@ -152,6 +152,26 @@ flattens uneven airstrips in the terrain and moves objectives. See [CAMPAIGN-EDI
   render-vs-sim use-after-free, a hang watchdog that writes a dump.
 - **A WiX patch installer** for an existing FreeFalcon 6 install.
 
+## Enhanced 3D cockpit
+
+The [optional CJ cockpit pack](tools/setup/COCKPIT.md) includes fitted readouts,
+animated controls, surface and lighting adjustments and a locally generated 4K panel atlas.
+Use **Add-ons** to install or remove it. See the [release build instructions](tools/setup/README.md#cockpit-release).
+
+## First-time setup on Windows
+
+The [FreeFalcon Central launcher](tools/setup/README.md) can check original FF6d media,
+Falcon registry paths, a proposed game folder and the latest GitHub patch. It also
+detects optional theaters and music. **Run checks** is read-only. **Install**
+extracts and verifies the base files, applies the supported Central patch, builds
+the radio voice bank and installs the launcher alongside the game. Approve the
+Windows prompt to register Falcon 4.1. Open **FreeFalcon Central.exe** in the
+game folder for future launches. Setup leaves the Falcon 4.0 key alone.
+[Central Edition 0.9.0](tools/setup/RELEASE.md) defaults to Korea China War with
+railways, campaign improvements and an enhanced 3D cockpit. Use **Mods** to switch
+profiles, import data packages and manage music. The launcher also provides
+desktop sizing, multi-device controls, theater management and campaign utilities.
+
 ## Build Instructions
 
 This is only a summary of the requirements and assumes a knowledge of your

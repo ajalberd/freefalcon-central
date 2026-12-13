@@ -1032,7 +1032,24 @@ void D3D12TexMgr_SyncRenderQueue(ID3D12CommandQueue* renderQueue)
 // Pure NVTT (backend-agnostic); the terrain/fartex DDS cache calls SaveBCnDDS to bake a .dds. NVTT 3.x is
 // x64-only here -> the real path compiles only under _WIN64 (or when forced); Win32 degrades to a no-op stub
 // (the runtime never authors DDS -- it loads ready ones).
-#if defined(_WIN64) || defined(REDVIPER_USE_NVTT3)
+#if defined(FF_DIRECTXTEX)
+#include <DirectXTex.h>
+// Release builds without the proprietary NVTT SDK can still bake the terrain cache.
+bool D3D12TextureManager::SaveBCnDDS(const char* fileName, unsigned long flags,
+                                     const void* bgra, int width, int height)
+{
+    if (!fileName || !bgra || width <= 0 || height <= 0) return false;
+    wchar_t path[MAX_PATH];
+    if (!MultiByteToWideChar(CP_ACP, 0, fileName, -1, path, MAX_PATH)) return false;
+    DirectX::Image image{size_t(width), size_t(height),
+        (flags & (MPR_TI_ALPHA | MPR_TI_CHROMAKEY)) ? DXGI_FORMAT_B8G8R8A8_UNORM : DXGI_FORMAT_B8G8R8X8_UNORM,
+        size_t(width)*4, size_t(width)*4*height, (uint8_t*)bgra};
+    DirectX::ScratchImage blocks;
+    const auto format = (flags & MPR_TI_ALPHA) ? DXGI_FORMAT_BC2_UNORM : DXGI_FORMAT_BC1_UNORM;
+    return SUCCEEDED(DirectX::Compress(image, format, DirectX::TEX_COMPRESS_DEFAULT, 0.5f, blocks)) &&
+           SUCCEEDED(DirectX::SaveToDDSFile(*blocks.GetImage(0,0,0), DirectX::DDS_FLAGS_NONE, path));
+}
+#elif defined(_WIN64) || defined(REDVIPER_USE_NVTT3)
 #include <nvtt/nvtt.h>
 
 // nvtt30205.lib is linked via the Falcon4 x64 AdditionalDependencies (not a #pragma here -- /NODEFAULTLIB

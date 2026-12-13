@@ -319,6 +319,7 @@ public:
     void AdjustRttViewport();
     void ResetRttViewport();
     void DrawRttQuad();
+    void FitCockpitGlass(bool lower);
     // Artscout - 2026 (VR HUD 3D glass): draw a flat tinted semi-transparent quad over the RTT canvas
     // (the physical combiner-glass rectangle) so the glass plate reads as glass. Uses the SAME canvas
     // transform as DrawRttQuad (fixed in the cockpit world, NOT collimated), alpha-blended, no texture.
@@ -347,6 +348,8 @@ protected:
     Tpoint canUL;
     Tpoint canUR;
     Tpoint canLL;
+    Tpoint canLR;
+    bool fittedGlass = false;
     int rttBlendMode;
     float rttAlpha;
 

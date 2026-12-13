@@ -470,6 +470,10 @@ void FFObjectLighting(float3 N, float3 wpos, float3 viewVec, float sunShadow,
         float3 Ls = (L0.Params.y < 0.5f) ? -normalize(L0.Direction.xyz) : normalize(L0.Position.xyz - wpos);
         float3 H  = normalize(Ls + V);
         float  s  = pow(max(dot(N, H), 0.0f), specPow);
+        // Sun glints disappear in shade and fade out at the terminator.
+        // Do not shadow the instrument lamps or self-lit displays.
+        if ((gFlags & FF_COCKPIT) && L0.Params.y < 0.5f)
+            s *= sunShadow * smoothstep(0.0f, 0.12f, dot(N, Ls));
         spec = specCol * L0.Color.rgb * s;
     }
 }

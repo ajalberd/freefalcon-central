@@ -7,6 +7,8 @@
 \***************************************************************************/
 #include <ciso646>
 #include "stdafx.h"
+#include "cockpitmesh.h"
+#include "graphics/include/fflog.h"
 #include <io.h>
 #include <fcntl.h>
 #include "loader.h"
@@ -375,7 +377,17 @@ DWORD ObjectLOD::Load(void)
             DxID = Header->Id;
 
             // Request the VB Manager to add the model in buffer - if object Allocated
-            if (TheVbManager.SetupModel(DxID, LodBuffer, Header->VBClass))
+            extern bool g_bEnhancedCockpit, g_bCockpitGeometry;
+            CockpitMesh::Bytes upgrade;
+            BYTE *upload = LodBuffer;
+            if (g_bEnhancedCockpit && DxID == 4105 &&
+                CockpitMesh::enhance(LodBuffer, filesize, g_bCockpitGeometry, upgrade))
+            {
+                upload = upgrade.data();
+                FFDebugLog(g_bCockpitGeometry ? "[CJ] detailed mesh loaded, six transforms\n" :
+                                                "[CJ] repaired mesh loaded\n");
+            }
+            if (TheVbManager.SetupModel(DxID, upload, Header->VBClass))
             {
                 // Update the Root from VB Manager
                 root = (BRoot*)TheVbManager.GetModelRoot(DxID);

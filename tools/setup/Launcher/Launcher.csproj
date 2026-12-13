@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>FreeFalcon-Central-Setup</AssemblyName>
+    <RootNamespace>FreeFalcon.Setup</RootNamespace>
+    <ApplicationIcon>../../../src/falclib/include/icon.ico</ApplicationIcon>
+    <Version>0.9.0</Version>
+    <VoiceConverter>../../../src/tools/st80conv/bin/Release/st80conv.exe</VoiceConverter>
+  </PropertyGroup>
+  <PropertyGroup Condition="Exists('Assets/LocalCrest.png') and '$(UseLocalCrest)' != 'false'">
+    <UseLocalCrest>true</UseLocalCrest>
+    <DefineConstants>$(DefineConstants);LOCAL_CREST</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
+    <PackageReference Include="NVorbis" Version="0.10.5" />
+    <PackageReference Include="SharpDX.DirectInput" Version="4.2.0" />
+    <Resource Include="SharpCompress.LICENSE.txt" />
+    <Resource Include="NVorbis.LICENSE.txt" />
+    <Resource Include="SharpDX.LICENSE.txt" />
+    <InternalsVisibleTo Include="Tests" />
+    <Resource Include="Assets/GoldenHour.jpg" />
+    <EmbeddedResource Include="DesktopFit.cfg" LogicalName="DesktopFit.cfg" />
+    <Resource Include="Assets/LocalCrest.png" Condition="'$(UseLocalCrest)' == 'true'" />
+    <EmbeddedResource Include="../../../src/installer/res/**/*" WithCulture="false">
+      <LogicalName>Central/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(VoiceConverter)" LogicalName="Central/st80conv.exe" Condition="Exists('$(VoiceConverter)')" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(IncludeCockpit)' == 'true'">
+    <EmbeddedResource Include="../../../Falcon4___x64_Release/FFViper.exe" LogicalName="Cockpit.Engine" />
+    <EmbeddedResource Include="../../../build/v09/Central-Campaigns.zip" LogicalName="CentralCampaigns" />
+    <EmbeddedResource Include="../../../build/FreeFalcon-campaign-editor.zip" LogicalName="EditorZip" />
+    <EmbeddedResource Include="../../../build/FreeFalcon-campsim.zip" LogicalName="LabZip" />
+    <EmbeddedResource Include="../../../build/cockpit_tool.exe" LogicalName="Cockpit.Tool" />
+    <Resource Include="../../models/DirectXTex.LICENSE.txt" Link="DirectXTex.LICENSE.txt" />
+  </ItemGroup>
+  <Target Name="RequireConverter" BeforeTargets="Publish" Condition="!Exists('$(VoiceConverter)')">
+    <Error Text="Build the x86 voice converter first using tools/setup/build.ps1." />
+  </Target>
+</Project>

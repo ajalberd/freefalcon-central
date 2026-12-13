@@ -278,6 +278,9 @@ bool g_bVrUseHands = true;
 // ONE hotspot at their centroid and cycle through positions (LMB/thumb-up = next, RMB/thumb-down = prev). Set 0
 // to keep each position as its own clickable spot (old behaviour). "VrSwitchGroups". Restart to apply, no rebuild.
 bool g_bVrSwitchGroups = true;
+bool g_bEnhancedCockpit = false;
+bool g_bCockpitGeometry = true;
+bool g_bCockpitAtlasHD = false;
 float g_fVrModelScale =
     0.7f; // controller-mesh size multiplier (metres->cockpit). Default from glove-hand calibration. "VrModelScale".
 // Artscout - 2026 (VR controller model): runtime orientation of the mesh in its own local frame (degrees), so
@@ -2343,6 +2346,9 @@ static ConfigOption<bool> BoolOpts[] = {
      &g_bVrControllerModel}, // Artscout - 2026 (VR controller model): draw the real controller mesh vs wireframe
     {"VrUseHands",
      &g_bVrUseHands}, // Artscout - 2026 (VR): draw hand/glove meshes instead of the controller model
+    {"EnhancedCockpit", &g_bEnhancedCockpit},
+    {"CockpitGeometry", &g_bCockpitGeometry},
+    {"CockpitAtlasHD", &g_bCockpitAtlasHD},
     {"VrSwitchGroups",
      &g_bVrSwitchGroups}, // Artscout - 2026: collapse multi-position rotaries to one hotspot + cycle
     {"UseD3D12",

@@ -48,6 +48,7 @@ extern int narrowFOV;
 extern DWORD p3DpitHilite; // Cobra - 3D pit high night lighting color
 extern DWORD p3DpitLolite; // Cobra - 3D pit low night lighting color
 extern int curColorIdx;
+extern bool g_bEnhancedCockpit, g_bCockpitGeometry;
 
 /* S.G. FOR HMS CODE */
 #include "missile.h"
@@ -1377,6 +1378,11 @@ bool OTWDriverClass::VCock_Init(int eCPVisType, TCHAR* eCPName,
         }
     }
 
+    if (g_bEnhancedCockpit && vrCockpitModel[0] == 2402)
+    {
+        if (vDEDrenderer) vDEDrenderer->FitCockpitGlass(false);
+        if (hasPFL && vPFLrenderer) vPFLrenderer->FitCockpitGlass(true);
+    }
     return true;
 }
 
@@ -3562,6 +3568,16 @@ void OTWDriverClass::VCock_Exec(void)
             extern IRenderer* g_pRenderer;
             float fill[3];
             pCockpitManager->GetCockpitFill(fill);
+            if (g_bEnhancedCockpit && vrCockpitModel[0] == 2402)
+            {
+                // Cool skylight bounced into the shaded tub. Use the existing
+                // local falloff, fade at dusk, and leave night lighting alone.
+                const float day = min(1.f,max(0.f,TheTimeOfDay.GetLightLevel()));
+                const float sky = day * day;
+                fill[0] += .40f * sky;
+                fill[1] += .43f * sky;
+                fill[2] += .46f * sky;
+            }
             if (g_pRenderer)
                 g_pRenderer->SetCockpitFill(fill[0], fill[1], fill[2]);
         }
@@ -4450,8 +4466,28 @@ void OTWDriverClass::VCock_Exec(void)
         // HUD Pitch ladder switch
         vrCockpit->SetSwitchMask(COMP_3DPIT_HUD_FPM_LADD,
                                  1 << TheHud->GetFPMSwitch());
-        // HUD Color wheel
-        vrCockpit->SetSwitchMask(COMP_3DPIT_ICP_BRT_WHEEL, 1 << curColorIdx);
+        // Legacy pits have only one shared wheel mask. The CJ upgrade uses
+        // separate transforms for the six controls, independent of the indicators.
+        if (g_bEnhancedCockpit && g_bCockpitGeometry && vrCockpitModel[0] == 2402)
+        {
+            static unsigned long last = 0;
+            if (!last) FFDebugLog("[CJ] animating 3D cockpit controls\n");
+            unsigned long now = vuxRealTime;
+            float blend = 1.f - expf(-.025f * float(now-last));
+            last = now;
+            const float targets[] = {
+                OTWDriver.pCockpitManager->mpHsi->GetValue(CPHsi::HSI_VAL_DESIRED_HEADING) * DTR,
+                OTWDriver.pCockpitManager->mpHsi->GetValue(CPHsi::HSI_VAL_DESIRED_CRS) * DTR,
+                TheHud->SymWheelPos * 2.7f, curColorIdx * .39f,
+                TheHud->RetPos * .25f, TheHud->ContWheelPos * 2.7f};
+            for (int i=0;i<6;++i)
+            {
+                const float oldAngle = vrCockpit->GetDOFangle(90+i);
+                const float delta = targets[i]-oldAngle;
+                const float angle = oldAngle + blend*atan2f(sinf(delta), cosf(delta));
+                vrCockpit->SetDOFangle(90+i, atan2f(sinf(angle),cosf(angle)));
+            }
+        }
         // HUD Contrast wheel
         vrCockpit->SetSwitchMask(COMP_3DPIT_ICP_BRT_WHEEL,
                                  1 << ((int)(TheHud->ContWheelPos * 10)));
@@ -4771,9 +4807,10 @@ void OTWDriverClass::VCock_Exec(void)
         // Right switch down position
         else if (SimDriver.GetPlayerAircraft()->IsOn(AircraftClass::AttHold))
             vrCockpit->SetSwitchMask(COMP_3DPIT_RT_AP_SW, 1);
-        // Right switch middle position (off)
+        // The CJ model has a separate middle detent.
         else
-            vrCockpit->SetSwitchMask(COMP_3DPIT_RT_AP_SW, 1);
+            vrCockpit->SetSwitchMask(COMP_3DPIT_RT_AP_SW,
+                g_bEnhancedCockpit && vrCockpitModel[0] == 2402 ? 2 : 1);
 
         // HUD reticle switch
         if (TheHud->WhichMode == 1) // PRI
@@ -5704,6 +5741,8 @@ void OTWDriverClass::VCock_Exec(void)
             extern Trotation g_rttGlareRot;
             g_bRttGlare = true;
             g_rttGlareScale = 1.0f / RTT_POSITION_SCALING;
+            extern Tpoint g_rttGlareEye;
+            g_rttGlareEye = headPan;
             g_rttGlareRot = OTWDriver.ownshipRot;
         }
 
@@ -6919,7 +6958,7 @@ void OTWDriverClass::VCock_Exec(void)
         // Artscout - 2026: if the hit button belongs to a multi-position rotary group, don't fire it directly --
         // advance the group's current position (LMB / thumb-up = next, RMB / thumb-down = prev, skipping any
         // unresolved slots) and fire THAT position's setter. Keeps the tracked index in sync with the sim (every
-        // change goes through here), so the switch steps one detent per click from a single hotspot.
+        // change goes through here in legacy mode). Enhanced controls query the simulated state first.
         int firebutton = closestbutton;
         if (closestbutton not_eq 9999)
         {
@@ -6928,14 +6967,59 @@ void OTWDriverClass::VCock_Exec(void)
             {
                 int dir = (Button3DList.clicked == 2) ? -1 : 1;
                 int cnt = s_switchGroupDefs[grp].count;
-                int nxt = g_vrSwitchGroupCur[grp];
+                int current = -1;
+                if (g_bEnhancedCockpit)
+                {
+                    // Use the same order as the setters in s_switchGroupDefs.
+                    // Sampling on click also catches keyboard changes and rejected commands.
+                    const char *name = s_switchGroupDefs[grp].name;
+                    auto aircraft = SimDriver.GetPlayerAircraft();
+                    if (aircraft && aircraft->af)
+                    {
+                        if (!strcmp(name,"AirSource")) current = aircraft->af->GetAirSource();
+                        if (!strcmp(name,"FuelPump")) current = aircraft->af->GetFuelPump();
+                        if (!strcmp(name,"FuelSel")) current = (aircraft->af->GetFuelSwitch()+1)%6;
+                        if (!strcmp(name,"MainPower")) current = aircraft->MainPower();
+                        if (!strcmp(name,"Epu")) current = aircraft->af->GetEpuSwitch();
+                        if (!strcmp(name,"AVTR")) current = aircraft->AVTRState(AircraftClass::AVTR_AUTO) ?
+                            1 : aircraft->AVTRState(AircraftClass::AVTR_ON) ? 2 : 0;
+                        if (!strcmp(name,"LeftAP")) current = aircraft->IsOn(AircraftClass::RollHold) ?
+                            1 : aircraft->IsOn(AircraftClass::StrgSel) ? 2 : 0;
+                        if (!strcmp(name,"RightAP")) current = aircraft->IsOn(AircraftClass::AltHold) ?
+                            0 : aircraft->IsOn(AircraftClass::AttHold) ? 2 : 1;
+                        if (!strcmp(name,"INS")) current = aircraft->INSState(AircraftClass::INS_AlignNorm) ?
+                            1 : aircraft->INSState(AircraftClass::INS_Nav) ? 2 :
+                            aircraft->INSState(AircraftClass::INS_AlignFlight) ? 3 : 0;
+                    }
+                    if (gNavigationSys && !strcmp(name,"HSIMode"))
+                    {
+                        const auto mode = gNavigationSys->GetInstrumentMode();
+                        if (mode == NavigationSystem::ILS_TACAN) current = 0;
+                        if (mode == NavigationSystem::TACAN) current = 1;
+                        if (mode == NavigationSystem::NAV) current = 2;
+                        if (mode == NavigationSystem::ILS_NAV) current = 3;
+                    }
+                    if (TheHud)
+                    {
+                        if (!strcmp(name,"Scales")) current = TheHud->GetScalesSwitch()==HudClass::VV_VAH ?
+                            2 : TheHud->GetScalesSwitch()==HudClass::VAH ? 1 : 0;
+                        if (!strcmp(name,"PitchLadder")) current = 2-TheHud->GetFPMSwitch();
+                        if (!strcmp(name,"HUDDED")) current = TheHud->GetDEDSwitch()==HudClass::DED_DATA ?
+                            2 : TheHud->GetDEDSwitch()==HudClass::PFL_DATA ? 1 : 0;
+                        if (!strcmp(name,"HUDVel")) current = TheHud->GetVelocitySwitch();
+                        if (!strcmp(name,"HUDAlt")) current = TheHud->GetRadarSwitch();
+                        if (!strcmp(name,"HUDBrt")) current = TheHud->GetBrightnessSwitch()-1;
+                    }
+                }
+                const bool sampled = current >= 0 && current < cnt;
+                int nxt = sampled ? current : g_vrSwitchGroupCur[grp];
                 for (int step = 0; step < cnt; step++)
                 {
                     nxt = (nxt + dir + cnt) % cnt;
                     if (s_switchGroupMember[grp][nxt] >= 0)
                         break;
                 }
-                g_vrSwitchGroupCur[grp] = nxt;
+                if (!sampled) g_vrSwitchGroupCur[grp] = nxt;
                 if (s_switchGroupMember[grp][nxt] >= 0)
                     firebutton = s_switchGroupMember[grp][nxt];
             }
