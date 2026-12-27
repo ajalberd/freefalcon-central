@@ -67,10 +67,32 @@ the original 3D sizing, turn off desktop fit in Settings. To remove the base ove
 
 The launcher verifies a separate copy of all 9,531 files before running
 `st80conv.exe` with the original codec. It checks the resulting
-`sounds\falcon_pcm.tlk` against a known SHA-256 for all 31,322 clips.
+`sounds\falcon_pcm.tlk` as described in [Radio voice bank check](#radio-voice-bank-check).
 It copies its single executable as `FreeFalcon Central.exe`, checks that copy
 and writes the release marker. It publishes the complete folder by rename.
 Setup never merges into an occupied game directory.
+
+### Radio voice bank check
+
+`st80conv.exe` is not deterministic. The same inputs give banks that differ only in
+the payload of the first clip. The likely cause, not proven, is that the first
+decoder call reads uninitialized process state. In 12 launch environments the
+difference stayed within the first 1,919 of that clip's 2,880 bytes. The size,
+header, index and all other clips were identical.
+A SHA-256 over the whole file therefore rejected valid banks.
+The launcher now checks the bank in one place (`VoiceBank.Verify`), used by
+installation, **Verify installation**, registration and each time the launcher opens the game folder:
+
+- exact size of 479,036,676 bytes, the 12-byte header and the 31,322-entry index;
+- a contiguous chain of 31,322 clip blocks, each with equal length fields, ending at the end of the file;
+- the first clip at its expected offset with its expected length of 2,880 bytes;
+- a strict SHA-256 over every byte except the first clip's 2,880-byte payload.
+
+Limit: the samples of the first clip, about 1,440 PCM samples, are not authenticated.
+A change there is accepted, and so is damage to that one payload.
+The converter, the game and every other file check are unchanged.
+The expected digest was derived from three banks made in different environments.
+It has not been compared with a bank from a second machine.
 
 Registration uses the 32-bit view of `HKLM\SOFTWARE\MicroProse\Falcon`.
 The elevated helper checks the game path and hashes, writes the seven game
@@ -243,6 +265,12 @@ To check an installed copy without setup media, launch or registry writes, run
 ```powershell
 dotnet run --project tools/setup/Tests -c Release -- --installed "C:\Games\FreeFalcon6"
 ```
+
+To run a real voice conversion in a temporary folder and check the result, use
+`--voice "C:\Games\FreeFalcon6"`. To check one or more existing banks, use
+`--bank "C:\Games\FreeFalcon6\sounds\falcon_pcm.tlk"`. It also alters a temporary
+copy of the first bank to confirm that changes outside the first clip are rejected.
+Each mode needs about 500 MB of temporary disk space and leaves the originals unchanged.
 
 To test optional content in a disposable directory, use
 `--extras "C:\Games\FreeFalcon6" "D:\Media" all`. This test needs original
