@@ -9,7 +9,6 @@ internal static class Deployment
     internal const string Launcher = "FreeFalcon Central.exe";
     internal const string Marker = "FreeFalcon-Central.install";
     internal const string GameHash = "B8D5E7F010A540A33FB6A8E7948CE14665A670AA517CAF01BC68148B81696CF9";
-    private const string VoiceHash = "8BDC94B2F03CFE3BCE07E4EFF34C29B277595010A8214ED0299B407843980277";
     private const string Voice = @"sounds\falcon_pcm.tlk";
 
     internal static async Task<string> InstallAsync(Report report, Action<StageProgress> progress, CancellationToken token)
@@ -96,7 +95,7 @@ internal static class Deployment
             if (File.GetAttributes(Path.Combine(root, dir)).HasFlag(FileAttributes.ReparsePoint))
                 throw new InvalidDataException($"Unexpected link at {dir}.");
         CockpitPack.CheckEngine(root);
-        CheckHash(Path.Combine(root, Voice), VoiceHash);
+        VoiceBank.Verify(Path.Combine(root, Voice));
     }
 
     internal static bool HasMarker(string root)

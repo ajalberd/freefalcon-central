@@ -262,6 +262,80 @@ if (args is ["--extras", var sourceGame, var mediaFolder, var selection])
     return 0;
 }
 
+if (args is ["--voice", var voiceGame])
+{
+    // Real conversion with the shipped converter, then the same check that CheckFiles enforces.
+    var work = Directory.CreateTempSubdirectory("Central Voice ");
+    try
+    {
+        Directory.CreateDirectory(Path.Combine(work.FullName, "sounds"));
+        foreach (var name in new[] { "st80conv.exe", "ST80W.dll", @"sounds\falcon.tlk" })
+            File.Copy(Path.Combine(voiceGame, name), Path.Combine(work.FullName, name));
+        var convert = typeof(Deployment).GetMethod("ConvertVoiceAsync",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        await (Task)convert.Invoke(null, [work.FullName, CancellationToken.None])!;
+        var bank = Path.Combine(work.FullName, @"sounds\falcon_pcm.tlk");
+        Console.WriteLine($"      whole-file SHA-256 {Deployment.Hash(bank)} (varies with the launch environment)");
+        VoiceBank.Verify(bank);
+        Console.WriteLine("PASS  Converted radio bank passes the voice bank check");
+        return 0;
+    }
+    finally { work.Delete(true); }
+}
+
+if (args is ["--bank", ..var banks] && banks.Length > 0)
+{
+    // Real banks produced by st80conv in different launch environments, plus mutations of a temporary copy.
+    foreach (var bank in banks)
+    {
+        VoiceBank.Verify(bank);
+        Console.WriteLine($"PASS  Accept {Path.GetFileName(bank)} ({Deployment.Hash(bank)[..8]})");
+    }
+    var copy = Path.Combine(Path.GetTempPath(), "Central Bank " + Guid.NewGuid().ToString("N") + ".tlk");
+    File.Copy(banks[0], copy);
+    try
+    {
+        var spec = VoiceBank.Pinned;
+        byte Poke(long at, int? value)
+        {
+            using var edit = new FileStream(copy, FileMode.Open, FileAccess.ReadWrite);
+            edit.Position = at;
+            byte old = (byte)edit.ReadByte();
+            edit.Position = at;
+            edit.WriteByte(value is { } v ? (byte)v : (byte)(old ^ 0x5A));
+            return old;
+        }
+        bool Accepted()
+        {
+            try { VoiceBank.Verify(copy); return true; }
+            catch (InvalidDataException) { return false; }
+        }
+        void Flip(long at, string name, bool expected)
+        {
+            byte old = Poke(at, null);
+            bool accepted = Accepted();
+            Poke(at, old);
+            if (accepted != expected) throw new Exception($"FAIL  {name}");
+            Console.WriteLine($"PASS  {name}");
+        }
+        Flip(spec.VariableStart, "Accept a change at the start of the first clip payload", true);
+        Flip(spec.VariableStart + spec.VariableLength - 1, "Accept a change at the end of the first clip payload", true);
+        Flip(spec.VariableStart - 1, "Reject a change just before the first clip payload", false);
+        Flip(spec.VariableStart + spec.VariableLength, "Reject a change just after the first clip payload", false);
+        Flip(1_000_000, "Reject a change in a later clip", false);
+        Flip(spec.Size - 1, "Reject a change in the last byte", false);
+        Flip(12 + 4 * 5, "Reject an altered index", false);
+        Flip(0, "Reject an altered header", false);
+        if (!Accepted()) throw new Exception("FAIL  Restored copy");
+        Console.WriteLine("PASS  Restored copy is accepted again");
+        using (var cut = new FileStream(copy, FileMode.Open, FileAccess.Write)) cut.SetLength(spec.Size - 1);
+        if (Accepted()) throw new Exception("FAIL  Reject a truncated bank");
+        Console.WriteLine("PASS  Reject a truncated bank");
+    }
+    finally { File.Delete(copy); }
+    return 0;
+}
+
 if (args is ["--installed", var pathToGame])
 {
     var gameDir = Destination.ValidatePath(pathToGame);
@@ -486,6 +560,60 @@ try
     Reject(() => Deployment.CheckHash(artifact, fixture.Sha256), "Reject corrupted installed file");
     File.Delete(artifact);
     Reject(() => Central.VerifyCopy(copy, expected, _ => { }, default), "Detect missing game files");
+    File.WriteAllBytes(artifact, sample);
+    var unexpected = Path.Combine(copy, "sounds", "falcon_pcm.tlk");
+    Directory.CreateDirectory(Path.GetDirectoryName(unexpected)!);
+    File.WriteAllBytes(unexpected, sample);
+    Reject(() => Central.VerifyCopy(copy, expected, _ => { }, default), "Reject unexpected file in the Central folder");
+    File.Delete(unexpected);
+    Central.VerifyCopy(copy, expected, _ => { }, default);
+    Expect(true, "Accept the folder again once the unexpected file is removed");
+    // Voice bank check on a small synthetic bank with the same layout as falcon_pcm.tlk.
+    byte[] MakeBank(byte firstFill)
+    {
+        int[] sizes = [40, 16, 24, 8];
+        using var bank = new MemoryStream();
+        var offsets = new int[sizes.Length];
+        int position = 12 + 4 * sizes.Length;
+        for (int i = 0; i < sizes.Length; i++) { offsets[i] = position; position += 8 + sizes[i]; }
+        foreach (int value in new[] { sizes.Length, 0, 0 }.Concat(offsets)) bank.Write(BitConverter.GetBytes(value));
+        for (int i = 0; i < sizes.Length; i++)
+        {
+            bank.Write(BitConverter.GetBytes(sizes[i]));
+            bank.Write(BitConverter.GetBytes(sizes[i]));
+            bank.Write(Enumerable.Repeat((byte)(i == 0 ? firstFill : 0x10 + i), sizes[i]).ToArray());
+        }
+        return bank.ToArray();
+    }
+    var bankBytes = MakeBank(1);
+    int zone = 12 + 16 + 8;
+    var bankSpec = new VoiceSpec(4, bankBytes.Length, zone, 40,
+        Convert.ToHexString(SHA256.HashData(bankBytes[..zone].Concat(bankBytes[(zone + 40)..]).ToArray())));
+    var bankFile = Path.Combine(copy, "bank.tlk");
+    void Write(byte[] data) => File.WriteAllBytes(bankFile, data);
+    byte[] Mutate(Action<byte[]> change) { var data = (byte[])bankBytes.Clone(); change(data); return data; }
+    foreach (byte fill in new byte[] { 1, 0x7F, 0x80, 0xFF })
+    {
+        Write(MakeBank(fill));
+        VoiceBank.Verify(bankFile, bankSpec);
+        Expect(true, $"Accept a bank whose first clip differs ({fill:X2})");
+    }
+    Write(Mutate(d => { for (int i = 0; i < 40; i += 3) d[zone + i] ^= 0xFF; }));
+    VoiceBank.Verify(bankFile, bankSpec);
+    Expect(true, "Accept any change inside the first clip payload");
+    void RejectBank(byte[] data, string name) { Write(data); Reject(() => VoiceBank.Verify(bankFile, bankSpec), name); }
+    RejectBank(bankBytes[..^1], "Reject a truncated bank");
+    RejectBank(bankBytes[..(bankBytes.Length / 2)], "Reject a bank cut in half");
+    RejectBank([.. bankBytes, 0], "Reject trailing data");
+    RejectBank(Mutate(d => d[12 + 4 * 2] ^= 1), "Reject an altered index");
+    RejectBank(Mutate(d => d[12 + 4 * 2] = 0), "Reject an emptied index entry");
+    RejectBank(Mutate(d => d[0] = 3), "Reject an altered clip count");
+    RejectBank(Mutate(d => d[4] = 1), "Reject an altered header");
+    RejectBank(Mutate(d => d[zone - 8] ^= 1), "Reject an altered first clip length");
+    RejectBank(Mutate(d => d[zone - 1] ^= 1), "Reject a change just before the first clip payload");
+    RejectBank(Mutate(d => d[zone + 40] ^= 1), "Reject a change just after the first clip payload");
+    RejectBank(Mutate(d => d[^1] ^= 1), "Reject a change in a later clip");
+    RejectBank(Mutate(d => d[zone + 40 + 4] ^= 1), "Reject a mismatched block length");
     var original = Path.Combine(folder, "Falcon 4.0");
     Directory.CreateDirectory(original);
     Installation[] games = [new(RegistryView.Registry32, "4.0", original)];
